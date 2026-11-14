@@ -1,4 +1,4 @@
-import type { ComputeModelPlugin, CuResource, DeviceResource, EventQuery, GroupResource, ParsedTraceSource, RawSpan, RawTrack, ReplayDataSource, ReplayEvent, TimeRange } from '../core/types'
+import type { ComputeModelPlugin, CuResource, DeviceResource, EventQuery, GroupResource, NameExcludes, ParsedTraceSource, RawSpan, RawTrack, ReplayDataSource, ReplayEvent, TimeRange } from '../core/types'
 
 export class MegakernelModel implements ComputeModelPlugin {
   readonly id = 'megakernel'
@@ -60,36 +60,42 @@ export class MegakernelModel implements ComputeModelPlugin {
 class MegakernelDataSource implements ReplayDataSource {
   readonly modelId = 'megakernel'
   offset = 0n
-  constructor(readonly source: ParsedTraceSource, readonly device: DeviceResource, readonly trackMap: ReadonlyMap<number, { cuId: string; groupId: string }>, readonly diagnostics: string[]) {}
+  readonly devices: DeviceResource[]
+  constructor(readonly source: ParsedTraceSource, readonly device: DeviceResource, readonly trackMap: ReadonlyMap<number, { cuId: string; groupId: string }>, readonly diagnostics: string[]) { this.devices = [device] }
   get range(): TimeRange { return { start: this.offset, end: this.source.metadata.end - this.source.metadata.start + this.offset } }
-  private rawQuery(query: EventQuery): EventQuery { return { ...query, start: query.start + this.source.metadata.start - this.offset, end: query.end + this.source.metadata.start - this.offset } }
-  private mapEvent(event: RawSpan): ReplayEvent | null {
+  private rawQuery(query: EventQuery, shift = this.source.metadata.start - this.offset): EventQuery { return { ...query, start: query.start + shift, end: query.end + shift } }
+  private mapEvent(event: RawSpan, shift: bigint): ReplayEvent | null {
     const resource = this.trackMap.get(event.trackId)
     if (!resource) return null
-    return { ...event, ...resource, sourceId: this.source.metadata.id, deviceId: this.device.id, start: event.start - this.source.metadata.start + this.offset, end: event.end - this.source.metadata.start + this.offset }
+    return { ...event, ...resource, sourceId: this.source.metadata.id, deviceId: this.device.id, start: event.start - shift, end: event.end - shift }
   }
   async events(query: EventQuery) {
-    const page = await this.source.events(this.rawQuery(query))
-    return { events: page.events.map(event => this.mapEvent(event)).filter((event): event is ReplayEvent => event !== null), truncated: page.truncated }
+    const shift = this.source.metadata.start - this.offset
+    const page = await this.source.events(this.rawQuery(query, shift))
+    return { events: page.events.map(event => this.mapEvent(event, shift)).filter((event): event is ReplayEvent => event !== null), truncated: page.truncated }
   }
   async density(query: EventQuery & { buckets: number }) {
     const shift = this.source.metadata.start - this.offset
-    const bins = await this.source.density({ ...this.rawQuery(query), buckets: query.buckets })
+    const bins = await this.source.density({ ...this.rawQuery(query, shift), buckets: query.buckets })
     return bins.flatMap(bin => {
       const resource = this.trackMap.get(bin.trackId)
       return resource ? [{ ...bin, ...resource, sourceId: this.source.metadata.id, start: bin.start - shift, end: bin.end - shift, ...(bin.event ? { event: { ...bin.event, start: bin.event.start - shift, end: bin.event.end - shift } } : {}) }] : []
     })
   }
   statistics(query: EventQuery) { return this.source.statistics(this.rawQuery(query)) }
-  cuStatistics(range: TimeRange) { return this.source.groupedStatistics(this.rawQuery(range), this.device.cus.map(cu => ({ id: cu.id, trackIds: [...new Set(cu.groups.flatMap(group => group.trackIds))] }))) }
-  async activity(range: TimeRange, buckets: number) {
+  cuStatistics(range: TimeRange, excludes?: NameExcludes) { return this.source.groupedStatistics(this.rawQuery(range), this.device.cus.map(cu => ({ id: cu.id, trackIds: [...new Set(cu.groups.flatMap(group => group.trackIds))] })), excludes) }
+  async activity(range: TimeRange, buckets: number, excludes?: NameExcludes) {
     const shift = this.source.metadata.start - this.offset
-    const bins = await this.source.activity({ start: range.start + shift, end: range.end + shift }, this.device.cus.map(cu => ({ id: cu.id, trackIds: [...new Set(cu.groups.flatMap(group => group.trackIds))] })), buckets)
+    const bins = await this.source.activity({ start: range.start + shift, end: range.end + shift }, this.device.cus.map(cu => ({ id: cu.id, trackIds: [...new Set(cu.groups.flatMap(group => group.trackIds))] })), buckets, excludes)
     return bins.map(bin => ({ ...bin, start: bin.start - shift, end: bin.end - shift }))
   }
-  async search(text: string, limit = 100) { return (await this.source.search(text, limit)).map(event => this.mapEvent(event)).filter((event): event is ReplayEvent => event !== null) }
+  async search(text: string, limit = 100) {
+    const shift = this.source.metadata.start - this.offset
+    return (await this.source.search(text, limit)).map(event => this.mapEvent(event, shift)).filter((event): event is ReplayEvent => event !== null)
+  }
   async boundary(time: bigint, direction: -1 | 1) {
-    const value = await this.source.boundary(time + this.source.metadata.start - this.offset, direction)
-    return value === null ? null : value - this.source.metadata.start + this.offset
+    const shift = this.source.metadata.start - this.offset
+    const value = await this.source.boundary(time + shift, direction)
+    return value === null ? null : value - shift
   }
 }

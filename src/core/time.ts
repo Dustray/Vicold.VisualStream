@@ -45,7 +45,14 @@ export function fitRange(requested: TimeRange, bounds: TimeRange, minimum = 100n
 }
 
 export const palette = ['#8cafff', '#64d4be', '#b6a0f7', '#e6b774', '#e48fb2', '#77c4e8', '#c9d486', '#b3bdf2']
+/** barrier 等待（wait 前缀）与跨 launch 空泡（gap 前缀）的语义色：wait 是 kernel 内结构性等待，gap 是真正的空档。 */
+export const waitEventColor = '#e6b774'
+export const gapEventColor = '#6b7a91'
+export function isWaitEvent(name: string): boolean { return /^wait[\s:_]/i.test(name) }
+export function isGapEvent(name: string): boolean { return /^gap[\s:_]/i.test(name) }
 export function eventColor(name: string): string {
+  if (isWaitEvent(name)) return waitEventColor
+  if (isGapEvent(name)) return gapEventColor
   const key = name.replace(/( )?\d+/g, '')
   let hash = 2166136261
   for (let index = 0; index < key.length; index++) hash = Math.imul(hash ^ key.charCodeAt(index), 16777619)

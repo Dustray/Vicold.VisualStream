@@ -2,30 +2,32 @@ import { computed, inject, markRaw, onScopeDispose, provide, reactive, ref, shal
 import { defineStore, storeToRefs, type Pinia } from 'pinia'
 import { ComputeModelRegistry } from '../core/registry'
 import { WorkerTraceSource } from '../core/worker-source'
-import { clampTime, duration, fitRange, formatTime, timeBuckets } from '../core/time'
+import { clampTime, duration, fitRange, formatTime, isGapEvent, isWaitEvent, timeBuckets } from '../core/time'
 import { persistProject } from '../core/project'
 import { defaultPlaybackSpeed, playbackSpeeds, stepPlaybackSpeed } from '../core/playback-speed'
 import { readHistoryFile } from '../core/file-history'
+import { isDesktopHost, mayUseNativeEngine, startNativeEngine } from '../core/engine-preference'
 import { useFileHistoryStore } from './file-history'
 import { workspaceHost } from '../host'
-import type { ActivityBin, Bookmark, ComputeModelId, ImportProgress, ProjectSnapshot, RangeStatistics, RawTrack, ReplayDataSource, ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
+import type { ActivityBin, Bookmark, ComputeModelId, ImportProgress, NameExcludes, ProjectSnapshot, RangeStatistics, RawTrack, ReplayDataSource, ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
 import { IntervalIndex } from '../engine/interval-index'
 import { LatestQuery } from '../engine/latest-query'
 import { PlaybackClock } from '../engine/playback-clock'
 import { ViewportZoom } from '../engine/viewport-zoom'
 import { ViewportPan } from '../engine/viewport-pan'
 import { MegakernelModel } from '../models/megakernel'
+import { MonokernelModel } from '../models/monokernel'
 import { DefaultModel } from '../models/default'
 import { trackRows } from '../engine/track-tree'
 import { TimelineCache } from '../engine/timeline-cache'
 
-const modes = new ComputeModelRegistry().register(new MegakernelModel()).register(new DefaultModel())
+const modes = new ComputeModelRegistry().register(new MegakernelModel()).register(new DefaultModel()).register(new MonokernelModel())
 
 function setupReplay() {
   const sources = shallowRef<ReplayDataSource[]>([])
   const computeModelId = ref<ComputeModelId>('default')
-  const supportsCu = computed(() => computeModelId.value === 'megakernel')
-  const computeModelLabel = computed(() => supportsCu.value ? 'Megakernel' : '默认')
+  const supportsCu = computed(() => computeModelId.value === 'megakernel' || computeModelId.value === 'monokernel')
+  const computeModelLabel = computed(() => computeModelId.value === 'megakernel' ? 'Megakernel' : computeModelId.value === 'monokernel' ? 'Monokernel' : '默认')
   const sourceParserId = ref('perfetto')
   const history = useFileHistoryStore()
   const { files: historyFiles, loading: historyLoading } = storeToRefs(history)
@@ -45,6 +47,14 @@ function setupReplay() {
     lastPreset: playbackSpeeds.indexOf(defaultPlaybackSpeed),
   })
   const selectedSourceIds = ref(new Set<string>())
+  // Monokernel 语义显示开关：wait = kernel 内 barrier 等待，gap = 跨 launch 空泡；一键隐藏/显示。默认隐藏，聚焦计算算子。
+  const hideWaitEvents = ref(true)
+  const hideGapEvents = ref(true)
+  // 资源矩阵缩略视图：折叠的设备以纯色小方格显示 CU 状态。
+  const compactDevices = ref(new Set<string>())
+  const eventDisplayFilter = (event: { name?: string }): boolean => !(hideWaitEvents.value && isWaitEvent(event.name ?? '')) && !(hideGapEvents.value && isGapEvent(event.name ?? ''))
+  // 统计口径与显示保持一致：被隐藏的 wait/gap 不纳入 CU 利用率与活动概览统计。
+  const statisticsExcludes = computed<NameExcludes>(() => [...(hideWaitEvents.value ? ['wait'] : []), ...(hideGapEvents.value ? ['gap'] : [])])
   const timelineFocus = shallowRef<{ sourceId: string; trackId?: number; eventDepth?: number } | null>(null)
   const loading = ref(false)
   const progress = ref<ImportProgress>({ stage: '', fraction: 0 })
@@ -93,6 +103,9 @@ function setupReplay() {
   let importAbort: AbortController | null = null
   let loadGeneration = 0
   let activeGeneration = 0
+  let activeVersion = 0
+  let stepVersion = 0
+  let eventArgsVersion = 0
   let activeTarget: bigint | null = null
   let activeLoading = false
   let activeCache: { range: TimeRange; index: IntervalIndex<ReplayEvent> } | null = null
@@ -116,10 +129,21 @@ function setupReplay() {
   watch(bounds, stopZoom, { flush: 'sync' })
   const totalEvents = computed(() => sources.value.reduce((result, source) => result + source.source.metadata.eventCount, 0))
   const selectedSources = computed(() => sources.value.filter(source => selectedSourceIds.value.has(source.source.metadata.id)))
-  const displayedSources = computed(() => selectedSources.value.filter(source => !selectedDeviceId.value || source.device?.id === selectedDeviceId.value))
-  const devices = computed(() => selectedSources.value.flatMap(source => source.device ? [source.device] : []))
+  const sourceDevices = (source: ReplayDataSource) => source.devices ?? (source.device ? [source.device] : [])
+  const displayedSources = computed(() => selectedSources.value.filter(source => !selectedDeviceId.value || sourceDevices(source).some(device => device.id === selectedDeviceId.value)))
+  const devices = computed(() => selectedSources.value.flatMap(sourceDevices))
   const cus = computed(() => devices.value.flatMap(device => device.cus))
-  const displayedDevices = computed(() => displayedSources.value.flatMap(source => source.device ? [source.device] : []))
+  const displayedDevices = computed(() => displayedSources.value.flatMap(sourceDevices))
+  // 资源矩阵设备折叠：单个设备切换；全部折叠 / 展开基于当前显示的设备集合。
+  function toggleDeviceCompact(id: string): void {
+    const next = new Set(compactDevices.value)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    compactDevices.value = next
+  }
+  function setAllDevicesCompact(compact: boolean): void {
+    compactDevices.value = compact ? new Set(displayedDevices.value.map(device => device.id)) : new Set()
+  }
   const totalTracks = computed(() => sources.value.reduce((total, source) => total + source.source.metadata.trackCount, 0))
   const activeTrackCount = computed(() => new Set(activeEvents.value.map(event => `${event.sourceId}:${event.trackId}`)).size)
   const trackLabel = (sourceId: string, trackId: number) => trackCache.get(sourceId)?.find(track => track.id === trackId)?.name || `轨道 ${trackId}`
@@ -130,14 +154,18 @@ function setupReplay() {
     return result
   })
   const rows = computed<TimelineRow[]>(() => displayedSources.value.flatMap(source => {
-    const device = source.device
-    if (!device) return [{ id: `${source.source.metadata.id}/source`, kind: 'source' as const, label: source.source.metadata.filename, subtitle: 'Perfetto', sourceId: source.source.metadata.id, trackIds: [] }, ...trackRows(source.source.metadata.id, trackCache.get(source.source.metadata.id) ?? [], collapsedTracks.value)]
-    const result: TimelineRow[] = [{ id: device.id, kind: 'device', label: device.label, subtitle: device.rank === null ? 'Megakernel' : `Rank ${device.rank}`, sourceId: source.source.metadata.id, trackIds: [] }]
-    for (const cu of device.cus) for (const group of cu.groups) {
-      result.push({ id: group.id, kind: 'group', label: `CU ${String(cu.index).padStart(2, '0')}`, subtitle: `group_${group.index}`, sourceId: source.source.metadata.id, cuId: cu.id, groupId: group.id, trackIds: group.trackIds })
-      if (expandedGroups.value.has(group.id)) for (const trackId of group.trackIds) {
-        const track = trackCache.get(source.source.metadata.id)?.find(track => track.id === trackId)
-        result.push({ id: `${group.id}/track/${trackId}`, kind: 'track', label: track?.name || `轨道 ${trackId}`, subtitle: `#${trackId}`, sourceId: source.source.metadata.id, cuId: cu.id, groupId: group.id, trackIds: [trackId] })
+    const deviceList = sourceDevices(source)
+    if (!deviceList.length) return [{ id: `${source.source.metadata.id}/source`, kind: 'source' as const, label: source.source.metadata.filename, subtitle: 'Perfetto', sourceId: source.source.metadata.id, trackIds: [] }, ...trackRows(source.source.metadata.id, trackCache.get(source.source.metadata.id) ?? [], collapsedTracks.value)]
+    const modeLabel = source.modelId === 'monokernel' ? 'Monokernel' : 'Megakernel'
+    const result: TimelineRow[] = []
+    for (const device of deviceList) {
+      result.push({ id: device.id, kind: 'device', label: device.label, subtitle: device.rank === null ? modeLabel : `Rank ${device.rank}`, sourceId: source.source.metadata.id, trackIds: [] })
+      for (const cu of device.cus) for (const group of cu.groups) {
+        result.push({ id: group.id, kind: 'group', label: source.modelId === 'monokernel' ? `CU ${String(cu.index).padStart(2, '0')}` : `CU ${String(cu.index).padStart(2, '0')}`, subtitle: source.modelId === 'monokernel' ? 'occupancy' : `group_${group.index}`, sourceId: source.source.metadata.id, cuId: cu.id, groupId: group.id, trackIds: group.trackIds })
+        if (expandedGroups.value.has(group.id)) for (const trackId of group.trackIds) {
+          const track = trackCache.get(source.source.metadata.id)?.find(track => track.id === trackId)
+          result.push({ id: `${group.id}/track/${trackId}`, kind: 'track', label: track?.name || `轨道 ${trackId}`, subtitle: `#${trackId}`, sourceId: source.source.metadata.id, cuId: cu.id, groupId: group.id, trackIds: [trackId] })
+        }
       }
     }
     return result
@@ -163,9 +191,14 @@ function setupReplay() {
     trackCache.clear()
     activeEvents.value = []
     overview.value = []
+    overviewActivityVersion++
+    overviewActivity.value = []
+    overviewActivityLoading.value = false
+    overviewActivityError.value = null
     selectedEvent.value = null
     selectedCuId.value = null
     selectedDeviceId.value = null
+    timelineFocus.value = null
     eventArgs.value = {}
     selection.value = null
     ui.utilizationScope = 'full'
@@ -183,6 +216,8 @@ function setupReplay() {
     looping.value = false
     clock.setLoop(null)
     clock.setBuffering(false)
+    pendingProject.value = null
+    projectGeneration++
   }
 
   function dispose(): void {
@@ -210,14 +245,20 @@ function setupReplay() {
     activeCache = null
   }
   async function initialize(): Promise<void> {
+    // 计算模式默认记住上一次的选择；localStorage 不可用时保持 'default'。
+    try {
+      const saved = localStorage.getItem('visualstream.computeModel')
+      if (saved === 'default' || saved === 'megakernel' || saved === 'monokernel') computeModelId.value = saved
+    } catch {}
     try { await history.initialize() }
     catch { notify('无法读取本机历史文件，仍可直接导入记录。', 'error') }
   }
 
   function configureMode(id: ComputeModelId): void {
     computeModelId.value = id
-    activeView.value = id === 'megakernel' ? 'resources' : 'tasks'
-    overviewMetric.value = id === 'megakernel' ? 'utilization' : 'density'
+    try { localStorage.setItem('visualstream.computeModel', id) } catch {}
+    activeView.value = id === 'default' ? 'tasks' : 'resources'
+    overviewMetric.value = id === 'default' ? 'density' : 'utilization'
     expandedGroups.value = new Set()
     collapsedTracks.value = new Set()
     ui.timelineScrollTop = 0
@@ -234,7 +275,7 @@ function setupReplay() {
     clock.pause()
     stopZoom()
     loading.value = true
-    progress.value = { stage: `切换计算模式 · ${id === 'default' ? '默认' : 'Megakernel'}`, fraction: 0.4 }
+    progress.value = { stage: `切换计算模式 · ${id === 'default' ? '默认' : id === 'monokernel' ? 'Monokernel' : 'Megakernel'}`, fraction: 0.4 }
     try {
       const models = await Promise.all(sources.value.map(async previous => {
         const model = await mode.build(previous.source)
@@ -276,17 +317,35 @@ function setupReplay() {
   async function importFiles(files: File[], replace = false): Promise<void> {
     if (disposed || !files.length) return
     importAbort?.abort()
+    for (const source of openingSources) source.close()
+    openingSources.clear()
     importAbort = new AbortController()
     const controller = importAbort
     const generation = ++loadGeneration
     const oldTime = currentTime.value
+    let added = false
+    let configured = false
+    const configureImported = () => {
+      configurePlayback(replace ? bounds.value.start : oldTime)
+      viewport.value = { ...bounds.value }
+      configured = true
+    }
     if (replace) reset()
     clock.pause()
     loading.value = true
+    // 解析后端按文件大小决定：设置「自动」时大文件走原生 Trace Processor（仅桌面版）；
+    // 原生启动失败自动回落 WASM，不影响导入。小文件走 WASM 时不做任何宿主探测，保持原导入路径。
     try {
       for (const [index, file] of files.entries()) {
-        progress.value = { stage: `导入 ${index + 1}/${files.length} · ${file.name}`, fraction: 0 }
-        const source = await WorkerTraceSource.open(file, value => { if (generation === loadGeneration) progress.value = value }, controller.signal, sourceParserId.value)
+        let nativePort: number | undefined
+        if (mayUseNativeEngine(file.size) && await isDesktopHost()) {
+          progress.value = { stage: `导入 ${index + 1}/${files.length} · ${file.name} · 启动原生引擎`, fraction: 0 }
+          try { nativePort = await startNativeEngine() }
+          catch (error) {
+            if (generation === loadGeneration) notify(`原生 Trace Processor 启动失败，已回退浏览器 WASM 引擎：${error instanceof Error ? error.message : String(error)}`, 'error')
+          }
+        }
+        const source = await WorkerTraceSource.open(file, value => { if (generation === loadGeneration) progress.value = value }, controller.signal, sourceParserId.value, nativePort)
         if (generation !== loadGeneration) { source.close(); return }
         const existing = sources.value.find(existing => existing.source.metadata.fingerprint === source.metadata.fingerprint)
         if (existing) { source.close(); selectedSourceIds.value.add(existing.source.metadata.id); selectedDeviceId.value = null; notify(`文件已在当前会话中：${file.name}`); continue }
@@ -298,6 +357,7 @@ function setupReplay() {
           openingSources.delete(source)
           trackCache.set(source.metadata.id, tracks)
           sources.value = [...sources.value, markRaw(model)]
+          added = true
           selectedSourceIds.value.add(source.metadata.id)
           selectedDeviceId.value = null
           try {
@@ -308,20 +368,22 @@ function setupReplay() {
         if (generation !== loadGeneration) return
       }
       if (!sources.value.length) return
-      clock.configure(bounds.value)
-      clock.setLoop(looping.value ? selection.value : null)
-      viewport.value = { ...bounds.value }
-      const target = replace ? bounds.value.start : clampTime(oldTime, bounds.value)
-      clock.seek(target)
+      configureImported()
       progress.value = { stage: '生成全局任务密度', fraction: 0.98 }
       await refreshOverview()
       if (generation !== loadGeneration) return
       if (pendingProject.value) applyPendingProject()
       else notify(`已载入 ${sources.value.length} 个来源 · ${supportsCu.value ? `${cus.value.length} 个 CU` : `${totalTracks.value} 条原始轨道`} · ${totalEvents.value.toLocaleString()} 个事件`)
-    } catch (error) { if (!controller.signal.aborted) notify(error instanceof Error ? error.message : String(error), 'error') }
+    } catch (error) {
+      if (generation === loadGeneration && !controller.signal.aborted) {
+        if (added && !configured) { configureImported(); void refreshOverview() }
+        notify(error instanceof Error ? error.message : String(error), 'error')
+      }
+    }
     finally {
       if (generation === loadGeneration) {
         loading.value = false
+        importAbort = null
         progress.value = { stage: '', fraction: 1 }
         void refreshActive(currentTime.value, true)
       }
@@ -333,9 +395,12 @@ function setupReplay() {
     for (const source of openingSources) source.close()
     openingSources.clear()
     loadGeneration++
+    projectGeneration++
+    pendingProject.value = null
     loading.value = false
+    progress.value = { stage: '', fraction: 0 }
     clock.setBuffering(false)
-    if (sources.value.length) { clock.configure(bounds.value); fit(); void refreshOverview(); void refreshActive(currentTime.value, true) }
+    if (sources.value.length) { configurePlayback(currentTime.value); fit(); void refreshOverview(); void refreshActive(currentTime.value, true) }
     notify('导入已取消')
   }
 
@@ -356,18 +421,27 @@ function setupReplay() {
     selectedDeviceId.value = null
   }
   async function openHistory(fingerprint: string): Promise<void> {
-    if (loading.value) return
+    if (disposed || loading.value) return
     const existing = sources.value.find(source => source.source.metadata.fingerprint === fingerprint)
     if (existing) { selectedSourceIds.value.add(existing.source.metadata.id); selectedDeviceId.value = null; return }
     const history = historyFiles.value.find(file => file.fingerprint === fingerprint)
     if (!history) return
+    const generation = ++loadGeneration
+    loading.value = true
+    progress.value = { stage: `读取历史文件 · ${history.filename}`, fraction: 0 }
     try {
       const file = await readHistoryFile(fingerprint)
-      if (disposed) return
+      if (disposed || generation !== loadGeneration) return
       if (!file) throw new Error('历史文件已不存在，请重新导入原文件。')
       sourceParserId.value = history.parserId
+      // 点击历史文件按上次打开成功的计算模式导入；导入失败时提示由 importFiles 内部处理。
+      const modelId = history.computeModelId as ComputeModelId
+      if (modelId === 'default' || modelId === 'megakernel' || modelId === 'monokernel') {
+        if (modelId !== computeModelId.value) { configureMode(modelId); try { localStorage.setItem('visualstream.computeModel', modelId) } catch {} }
+      }
       await importFiles([file])
-    } catch (error) { notify(error instanceof Error ? error.message : String(error), 'error') }
+    } catch (error) { if (generation === loadGeneration) notify(error instanceof Error ? error.message : String(error), 'error') }
+    finally { if (generation === loadGeneration) { loading.value = false; progress.value = { stage: '', fraction: 1 } } }
   }
   async function removeHistory(fingerprint: string): Promise<void> {
     try {
@@ -396,14 +470,15 @@ function setupReplay() {
     } catch (error) { if (version === overviewVersion) notify(String(error), 'error') }
   }
   async function refreshOverviewActivity(): Promise<void> {
-    if (!supportsCu.value || !selectedSources.value.length || overviewActivity.value.length || overviewActivityLoading.value || loading.value) return
+    if (!supportsCu.value || !selectedSources.value.length || overviewActivityLoading.value || loading.value) return
     const version = ++overviewActivityVersion
     const range = { ...bounds.value }
     const models = [...selectedSources.value]
+    const excludes = statisticsExcludes.value
     overviewActivityLoading.value = true
     overviewActivityError.value = null
     try {
-      const results = await Promise.all(models.map(source => source.activity(range, 180)))
+      const results = await Promise.all(models.map(source => source.activity(range, 180, excludes)))
       if (version !== overviewActivityVersion) return
       const bins = timeBuckets(range, 180).map(bin => ({ ...bin, busyDuration: 0n }))
       for (const result of results) for (const [index, bin] of result.entries()) bins[index]!.busyDuration += bin.busyDuration
@@ -421,8 +496,17 @@ function setupReplay() {
     if (!supportsCu.value && overviewMetric.value !== 'density') overviewMetric.value = 'density'
     if (supportsCu.value && overviewMetric.value === 'utilization') void refreshOverviewActivity()
   })
+  // wait / gap 显隐切换时同步刷新活动概览统计（与显示口径一致）。
+  watch(statisticsExcludes, () => {
+    if (!supportsCu.value || !overviewActivity.value.length) return
+    overviewActivityVersion++
+    overviewActivity.value = []
+    overviewActivityError.value = null
+    if (overviewMetric.value === 'utilization') void refreshOverviewActivity()
+  })
   function removeSource(id: string): void {
     clock.pause()
+    const time = currentTime.value
     const model = sources.value.find(source => source.source.metadata.id === id)
     model?.source.close()
     sources.value = sources.value.filter(source => source.source.metadata.id !== id)
@@ -433,38 +517,43 @@ function setupReplay() {
     selectedDeviceId.value = null
     selectedCuId.value = null
     selectedEvent.value = null
-    if (sources.value.length) { clock.configure(bounds.value); viewport.value = { ...bounds.value }; void refreshOverview(); void refreshActive(currentTime.value, true) }
+    eventArgs.value = {}
+    if (sources.value.length) { configurePlayback(time); viewport.value = { ...bounds.value }; void refreshOverview(); void refreshActive(currentTime.value, true) }
     else reset()
   }
 
   function publishActive(events: ReplayEvent[]): void {
+    const filtered = hideWaitEvents.value || hideGapEvents.value ? events.filter(eventDisplayFilter) : events
     const previous = activeEvents.value
-    if (previous.length !== events.length || events.some((event, index) => event !== previous[index])) activeEvents.value = events
+    if (previous.length !== filtered.length || filtered.some((event, index) => event !== previous[index])) activeEvents.value = filtered
   }
   async function refreshActive(time: bigint, force = false): Promise<void> {
-    if (!displayedSources.value.length || loading.value) return
-    if (time === bounds.value.end) { publishActive([]); clock.setBuffering(false); return }
-    if (!force && activeCache && time >= activeCache.range.start && time < activeCache.range.end) { publishActive(activeCache.index.at(time)); return }
+    if (disposed) return
+    activeVersion++
+    if (!displayedSources.value.length || loading.value) { activeTarget = null; return }
+    if (time === bounds.value.end) { activeTarget = null; publishActive([]); clock.setBuffering(false); return }
+    if (!force && activeCache && time >= activeCache.range.start && time < activeCache.range.end) { activeTarget = null; publishActive(activeCache.index.at(time)); clock.setBuffering(false); return }
     activeTarget = time
     clock.setBuffering(true)
     if (activeLoading) return
     activeLoading = true
     try {
-      while (activeTarget !== null && displayedSources.value.length) {
+      while (!disposed && !loading.value && activeTarget !== null && displayedSources.value.length) {
         const target = activeTarget
         activeTarget = null
         const generation = activeGeneration
+        const version = activeVersion
         const width = duration(bounds.value) / 30n > 5_000_000n ? 5_000_000n : duration(bounds.value) / 30n || 1000n
         const range = fitRange({ start: target - width / 4n, end: target + width * 3n / 4n }, bounds.value)
-        const pages = await Promise.all(displayedSources.value.map(source => source.events({ ...range, limit: 250000 }))).catch(error => { if (generation !== activeGeneration) return null; throw error })
+        const pages = await Promise.all(displayedSources.value.map(source => source.events({ ...range, limit: 250000 }))).catch(error => { if (disposed || generation !== activeGeneration || version !== activeVersion) return null; throw error })
         if (!pages) continue
-        if (generation !== activeGeneration || activeTarget !== null) continue
+        if (disposed || generation !== activeGeneration || version !== activeVersion || activeTarget !== null) continue
         if (pages.some(page => page.truncated)) throw new Error('活动窗口超过 25 万事件，请使用更小的记录或后续原生解析后端。')
         activeCache = { range, index: markRaw(new IntervalIndex(pages.flatMap(page => page.events))) }
         publishActive(activeCache.index.at(currentTime.value))
       }
     } catch (error) { clock.pause(); notify(error instanceof Error ? error.message : String(error), 'error') }
-    finally { activeLoading = false; clock.setBuffering(false); if (activeTarget !== null && !loading.value) void refreshActive(activeTarget, true) }
+    finally { activeLoading = false; if (!disposed) { clock.setBuffering(false); if (activeTarget !== null && !loading.value) void refreshActive(activeTarget, true) } }
   }
 
   watch(currentTime, time => {
@@ -474,7 +563,16 @@ function setupReplay() {
       setViewport({ start: time - span / 5n, end: time + span * 4n / 5n })
     }
   })
-  function seek(time: bigint): void { clock.seek(time) }
+  // wait / gap 显隐切换：基于已缓存的当前活动事件立即重新发布（不重查数据），驱动 CU 矩阵、当前任务表与 Inspector 同步刷新。
+  watch([hideWaitEvents, hideGapEvents], () => { if (activeCache) publishActive(activeCache.index.at(currentTime.value)) })
+  function seek(time: bigint): void { stepVersion++; clock.seek(time) }
+  function configurePlayback(time: bigint): void {
+    clock.configure(bounds.value)
+    setSelection(selection.value)
+    clock.setLoop(looping.value ? selection.value : null)
+    clock.setBuffering(false)
+    clock.seek(time)
+  }
   function stepSpeed(direction: -1 | 1): void {
     const next = stepPlaybackSpeed(speed.value, direction)
     if (next !== speed.value) clock.setSpeed(next)
@@ -505,6 +603,8 @@ function setupReplay() {
     if (range) zoomToRange(range)
   }
   async function selectEvent(event: ReplayEvent): Promise<void> {
+    if (disposed || !displayedSources.value.some(source => source.source.metadata.id === event.sourceId)) return
+    const version = ++eventArgsVersion
     selectedEvent.value = event
     selectedCuId.value = event.cuId ?? null
     if (!supportsCu.value) focusEventTrack(event)
@@ -513,8 +613,8 @@ function setupReplay() {
     if (source && event.argSetId) {
       try {
         const args = await source.source.args(event.argSetId)
-        if (selectedEvent.value?.id === event.id && selectedEvent.value.sourceId === event.sourceId) eventArgs.value = args
-      } catch (error) { if (sources.value.includes(source)) notify(String(error), 'error') }
+        if (!disposed && version === eventArgsVersion && selectedEvent.value === event && sources.value.includes(source)) eventArgs.value = args
+      } catch (error) { if (!disposed && version === eventArgsVersion && selectedEvent.value === event && sources.value.includes(source)) notify(String(error), 'error') }
     }
   }
   function selectCu(id: string, toggle = false): void {
@@ -561,12 +661,19 @@ function setupReplay() {
   }
   function toggleGroup(id: string): void { const next = new Set(expandedGroups.value); if (next.has(id)) next.delete(id); else next.add(id); expandedGroups.value = next }
   async function step(direction: -1 | 1): Promise<void> {
+    if (disposed || loading.value || !displayedSources.value.length) return
     clock.pause()
+    const version = ++stepVersion
+    const generation = loadGeneration
+    const time = currentTime.value
+    const models = displayedSources.value.map(source => ({ source, offset: source.offset }))
+    const isCurrent = () => !disposed && version === stepVersion && generation === loadGeneration && !loading.value && !playing.value && time === currentTime.value && models.length === displayedSources.value.length && models.every(({ source, offset }, index) => source === displayedSources.value[index] && source.offset === offset)
     try {
-      const values = (await Promise.all(displayedSources.value.map(source => source.boundary(currentTime.value, direction)))).filter((value): value is bigint => value !== null)
+      const values = (await Promise.all(models.map(({ source }) => source.boundary(time, direction)))).filter((value): value is bigint => value !== null)
+      if (!isCurrent()) return
       const next = values.reduce<bigint | null>((result, value) => result === null || (direction > 0 ? value < result : value > result) ? value : result, null)
       if (next !== null) seek(next)
-    } catch (error) { notify(String(error), 'error') }
+    } catch (error) { if (isCurrent()) notify(String(error), 'error') }
   }
   function setSelection(range: TimeRange | null): void {
     const clipped = range ? { start: clampTime(range.start, bounds.value), end: clampTime(range.end, bounds.value) } : null
@@ -617,7 +724,7 @@ function setupReplay() {
     setTimeout(async () => {
       if (version !== searchVersion) return
       try {
-        const results = (await Promise.all(displayedSources.value.map(source => source.search(value.trim(), 100)))).flat().sort((left, right) => left.start < right.start ? -1 : 1)
+        const results = (await Promise.all(displayedSources.value.map(source => source.search(value.trim(), 100)))).flat().filter(eventDisplayFilter).sort((left, right) => left.start < right.start ? -1 : 1)
         if (version === searchVersion) searchResults.value = results.slice(0, 100)
       } catch (error) { if (version === searchVersion) notify(String(error), 'error') }
       finally { if (version === searchVersion) searching.value = false }
@@ -654,8 +761,9 @@ function setupReplay() {
       pendingProject.value = project
       if (project.sources.every(expected => sources.value.some(model => model.source.metadata.fingerprint === expected.fingerprint))) { applyPendingProject(); return }
       const missing = project.sources.filter(expected => !sources.value.some(source => source.source.metadata.fingerprint === expected.fingerprint))
+      const load = loadGeneration
       const files = await Promise.all(missing.map(expected => readHistoryFile(expected.fingerprint)))
-      if (disposed || generation !== projectGeneration) return
+      if (disposed || generation !== projectGeneration || pendingProject.value !== project || load !== loadGeneration) return
       if (files.every((file): file is File => file !== null)) {
         await importFiles(files)
       } else notify('项目已读取，请重新导入原始 trace 文件以验证指纹并恢复位置。')
@@ -691,7 +799,7 @@ function setupReplay() {
     notify('项目布局、书签、时钟偏移与播放位置已恢复')
   }
 
-  return { timelineCache, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, selectedDeviceId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, setOffset, notify, saveProject, restoreProject }
+  return { timelineCache, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, hideWaitEvents, hideGapEvents, statisticsExcludes, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, selectedDeviceId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, setOffset, notify, saveProject, restoreProject }
 }
 
 export function createReplayStore(id: string, pinia?: Pinia) { return defineStore(`replay:${id}`, setupReplay)(pinia) }

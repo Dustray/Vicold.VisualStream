@@ -1,5 +1,5 @@
 export type Nanoseconds = bigint
-export type ComputeModelId = 'default' | 'megakernel'
+export type ComputeModelId = 'default' | 'megakernel' | 'monokernel'
 export type SqlValue = bigint | number | string | Uint8Array | null
 export type SqlRow = Record<string, SqlValue>
 
@@ -18,6 +18,8 @@ export interface DensityBin extends TimeRange { trackId: number; count: number; 
 export interface ActivityBin extends TimeRange { busyDuration: bigint }
 export interface RangeStatistics { count: number; sumDuration: bigint; unionDuration: bigint }
 export interface TrackGroup { id: string; trackIds: number[] }
+/** 统计时排除的名称前缀（如 wait / gap 语义事件被隐藏时不纳入利用率与活动统计）。 */
+export type NameExcludes = string[]
 export interface GroupStatistics extends RangeStatistics { groupId: string }
 export interface SourceMetadata extends TimeRange {
   id: string
@@ -40,18 +42,19 @@ export interface ParsedTraceSource {
   events(query: EventQuery): Promise<EventPage>
   density(query: DensityQuery): Promise<DensityBin[]>
   statistics(query: EventQuery): Promise<RangeStatistics>
-  groupedStatistics(range: TimeRange, groups: TrackGroup[]): Promise<GroupStatistics[]>
-  activity(range: TimeRange, groups: TrackGroup[], buckets: number): Promise<ActivityBin[]>
+  groupedStatistics(range: TimeRange, groups: TrackGroup[], excludes?: NameExcludes): Promise<GroupStatistics[]>
+  activity(range: TimeRange, groups: TrackGroup[], buckets: number, excludes?: NameExcludes): Promise<ActivityBin[]>
   search(text: string, limit?: number): Promise<RawSpan[]>
   boundary(time: bigint, direction: -1 | 1): Promise<bigint | null>
   args(argSetId: number): Promise<Record<string, string>>
   close(): void
 }
 export interface ImportProgress { stage: string; fraction: number }
+export interface TraceFileParserOpenOptions { nativePort?: number }
 export interface TraceFileParser {
   readonly id: string
   probe(file: File): Promise<boolean>
-  open(file: File, progress: (value: ImportProgress) => void): Promise<ParsedTraceSource>
+  open(file: File, progress: (value: ImportProgress) => void, options?: TraceFileParserOpenOptions): Promise<ParsedTraceSource>
 }
 export interface GroupResource { id: string; index: number; cuId: string; trackIds: number[] }
 export interface CuResource { id: string; index: number; deviceId: string; groups: GroupResource[] }
@@ -76,6 +79,8 @@ export interface ReplayDataSource {
   readonly modelId: ComputeModelId
   readonly source: ParsedTraceSource
   readonly device: DeviceResource | null
+  /** 一个来源包含的全部设备；Megakernel 单设备（device），Monokernel 可能多 rank。 */
+  readonly devices?: DeviceResource[]
   readonly diagnostics: string[]
   readonly trackMap: ReadonlyMap<number, { cuId: string; groupId: string }>
   offset: bigint
@@ -83,8 +88,8 @@ export interface ReplayDataSource {
   events(query: EventQuery): Promise<{ events: ReplayEvent[]; truncated: boolean }>
   density(query: DensityQuery): Promise<ReplayDensity[]>
   statistics(query: EventQuery): Promise<RangeStatistics>
-  cuStatistics(range: TimeRange): Promise<GroupStatistics[]>
-  activity(range: TimeRange, buckets: number): Promise<ActivityBin[]>
+  cuStatistics(range: TimeRange, excludes?: NameExcludes): Promise<GroupStatistics[]>
+  activity(range: TimeRange, buckets: number, excludes?: NameExcludes): Promise<ActivityBin[]>
   search(text: string, limit?: number): Promise<ReplayEvent[]>
   boundary(time: bigint, direction: -1 | 1): Promise<bigint | null>
 }

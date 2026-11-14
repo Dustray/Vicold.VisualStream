@@ -1,6 +1,12 @@
-import type { GroupStatistics, SqlRow, TimeRange, TrackGroup } from '../../core/types'
+import type { GroupStatistics, NameExcludes, SqlRow, TimeRange, TrackGroup } from '../../core/types'
 
-export async function queryGroupedStatistics(engine: { query(sql: string): Promise<SqlRow[]> }, range: TimeRange, groups: TrackGroup[], traceEnd: bigint): Promise<GroupStatistics[]> {
+/** 名称排除的 SQL 片段：excludes 为空时返回 ''，否则生成 AND (name NOT LIKE 'x%' AND ...)。 */
+export function nameExclusionSql(excludes: NameExcludes | undefined): string {
+  if (!excludes?.length) return ''
+  return ` AND (${excludes.map(prefix => `name NOT LIKE '${prefix.replaceAll("'", "''")}%'`).join(' AND ')})`
+}
+
+export async function queryGroupedStatistics(engine: { query(sql: string): Promise<SqlRow[]> }, range: TimeRange, groups: TrackGroup[], traceEnd: bigint, excludes?: NameExcludes): Promise<GroupStatistics[]> {
   const empty = () => groups.map(group => ({ groupId: group.id, count: 0, sumDuration: 0n, unionDuration: 0n }))
   if (range.end <= range.start) return empty()
   const members = groups.flatMap((group, index) => [...new Set(group.trackIds)].filter(Number.isSafeInteger).map(track => `(${index}, ${track})`))
@@ -10,7 +16,7 @@ export async function queryGroupedStatistics(engine: { query(sql: string): Promi
     clipped AS (
       SELECT group_index, slice.id, MAX(ts, ${range.start}) AS begin_ns, MIN(${end}, ${range.end}) AS end_ns
       FROM slice JOIN members ON slice.track_id = members.track_id
-      WHERE ts < ${range.end} AND ${end} > ${range.start}
+      WHERE ts < ${range.end} AND ${end} > ${range.start}${nameExclusionSql(excludes)}
     ), ordered AS (
       SELECT *, MAX(end_ns) OVER (PARTITION BY group_index ORDER BY begin_ns, end_ns, id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS previous_end FROM clipped
     ), segmented AS (

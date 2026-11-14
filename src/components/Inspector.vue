@@ -8,6 +8,7 @@ import { useReplayStore } from '../stores/replay'
 const store = useReplayStore()
 const tab = toRef(store.ui, 'inspectorTab')
 const eventSource = computed(() => store.sources.find(source => source.source.metadata.id === store.selectedEvent?.sourceId))
+const eventDevice = computed(() => store.devices.find(device => device.id === store.selectedEvent?.deviceId))
 const cu = computed(() => store.cus.find(cu => cu.id === store.selectedCuId))
 const range = computed(() => store.selection)
 watch(() => store.searchText, value => { if (value.trim()) tab.value = 'search' })
@@ -31,7 +32,7 @@ function locate(): void {
           <div class="inspector-heading"><Layers3 :size="16" /><h3>选中事件</h3><button type="button" class="icon-button" aria-label="取消选中事件" title="取消选中事件" @click="store.selectedEvent = null; store.eventArgs = {}"><X :size="14" /></button></div><div class="event-title"><span class="event-dot" :style="{ background: eventColor(store.selectedEvent.name) }" /><h3>{{ store.selectedEvent.name }}</h3></div>
           <div class="event-tags"><span>原始事件</span><template v-if="store.supportsCu"><span>CU {{ cu?.index }}</span><span>group_{{ cu?.groups.find(group => group.id === store.selectedEvent?.groupId)?.index ?? 0 }}</span></template><span v-else>轨道 #{{ store.selectedEvent.trackId }}</span></div>
           <button class="locate-button" @click="locate"><Crosshair :size="13" />定位到此事件<ArrowUpRight :size="13" /></button>
-          <dl class="detail-list"><div><dt>开始时间</dt><dd>{{ formatTime(store.selectedEvent.start) }}</dd></div><div><dt>结束时间</dt><dd>{{ formatTime(store.selectedEvent.end) }}</dd></div><div><dt>持续时间</dt><dd class="text-accent">{{ formatTime(store.selectedEvent.end - store.selectedEvent.start) }}</dd></div><div><dt>{{ store.supportsCu ? '计算卡' : '来源文件' }}</dt><dd>{{ store.supportsCu ? eventSource?.device?.label : eventSource?.source.metadata.filename }}</dd></div><div><dt>原始轨道</dt><dd>#{{ store.selectedEvent.trackId }}</dd></div><div><dt>记录 ID</dt><dd>#{{ store.selectedEvent.id }}</dd></div></dl>
+          <dl class="detail-list"><div><dt>开始时间</dt><dd>{{ formatTime(store.selectedEvent.start) }}</dd></div><div><dt>结束时间</dt><dd>{{ formatTime(store.selectedEvent.end) }}</dd></div><div><dt>持续时间</dt><dd class="text-accent">{{ formatTime(store.selectedEvent.end - store.selectedEvent.start) }}</dd></div><div><dt>{{ store.supportsCu ? '计算卡' : '来源文件' }}</dt><dd>{{ store.supportsCu ? (eventDevice?.label ?? eventSource?.device?.label) : eventSource?.source.metadata.filename }}</dd></div><div><dt>原始轨道</dt><dd>#{{ store.selectedEvent.trackId }}</dd></div><div><dt>记录 ID</dt><dd>#{{ store.selectedEvent.id }}</dd></div></dl>
           <div v-if="store.selectedEvent.incomplete" class="notice warning"><Info :size="14" />此区间未闭合，显示到记录结束。</div>
           <div class="section-label"><Braces :size="13" />记录属性</div><dl v-if="Object.keys(store.eventArgs).length" class="detail-list"><div v-for="(value, key) in store.eventArgs" :key="key"><dt>{{ key }}</dt><dd>{{ value }}</dd></div></dl><p v-else class="muted-description">此事件没有额外属性。算子与模型层映射尚未提供。</p>
           <div class="source-footnote">{{ eventSource?.source.metadata.filename }}</div>

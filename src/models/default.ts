@@ -1,4 +1,4 @@
-import type { ComputeModelPlugin, DensityQuery, EventQuery, ParsedTraceSource, RawSpan, ReplayDataSource, ReplayEvent, TimeRange } from '../core/types'
+import type { ComputeModelPlugin, DensityQuery, EventQuery, NameExcludes, ParsedTraceSource, RawSpan, ReplayDataSource, ReplayEvent, TimeRange } from '../core/types'
 
 export class DefaultModel implements ComputeModelPlugin {
   readonly id = 'default'
@@ -32,8 +32,8 @@ class DefaultDataSource implements ReplayDataSource {
     return bins.map(bin => ({ ...bin, sourceId: this.source.metadata.id, start: bin.start - shift, end: bin.end - shift, ...(bin.event ? { event: { ...bin.event, start: bin.event.start - shift, end: bin.event.end - shift } } : {}) }))
   }
   statistics(query: EventQuery) { return this.source.statistics(this.rawQuery(query, this.source.metadata.start - this.offset)) }
-  async cuStatistics(): Promise<never> { throw new Error('默认计算模式不提供 CU 利用率') }
-  async activity(): Promise<never> { throw new Error('默认计算模式不提供 CU 任务利用率') }
+  async cuStatistics(_range: TimeRange, _excludes?: NameExcludes): Promise<never> { throw new Error('默认计算模式不提供 CU 利用率') }
+  async activity(_range: TimeRange, _buckets: number, _excludes?: NameExcludes): Promise<never> { throw new Error('默认计算模式不提供 CU 任务利用率') }
   async search(text: string, limit = 100) {
     const shift = this.source.metadata.start - this.offset
     return (await this.source.search(text, limit)).map(event => this.mapEvent(event, shift))

@@ -1,6 +1,8 @@
-import type { DensityBin, DensityQuery, EventQuery, ImportProgress, ParsedTraceSource, RawSpan, SourceMetadata, SqlRow, TimeRange, TraceFileParser, TrackGroup } from '../../core/types'
+import type { DensityBin, DensityQuery, EventQuery, ImportProgress, NameExcludes, ParsedTraceSource, RawSpan, SourceMetadata, SqlRow, TimeRange, TraceFileParser, TrackGroup } from '../../core/types'
+import type { TraceFileParserOpenOptions } from '../../core/types'
 import { queryDensity } from './density'
 import { PerfettoEngine } from './engine'
+import { NativePerfettoEngine } from './native-engine'
 import { queryGroupedStatistics } from './grouped-statistics'
 import { queryActivity } from './activity'
 import { traceFileLimit, traceFileLimitMessage } from '../../core/files'
@@ -11,13 +13,21 @@ const integer = (value: SqlRow[string]): bigint => typeof value === 'bigint' ? v
 const number = (value: SqlRow[string]): number => Number(value ?? 0)
 const text = (value: SqlRow[string]): string => String(value ?? '')
 
+export type PerfettoOpenOptions = TraceFileParserOpenOptions
+
 export class PerfettoParser implements TraceFileParser {
   readonly id = 'perfetto'
   probe(file: File): Promise<boolean> { return probeTraceFile(file) }
-  async open(file: File, progress: (value: ImportProgress) => void): Promise<ParsedTraceSource> {
+  async open(file: File, progress: (value: ImportProgress) => void, options?: PerfettoOpenOptions): Promise<ParsedTraceSource> {
     if (file.size > traceFileLimit) throw new Error(traceFileLimitMessage)
-    progress({ stage: '启动本地 Perfetto 引擎', fraction: 0.03 })
-    const engine = new PerfettoEngine()
+    const native = options?.nativePort !== undefined ? new NativePerfettoEngine(options.nativePort) : null
+    if (native) {
+      progress({ stage: '连接原生 Trace Processor', fraction: 0.02 })
+      try { await native.initialize() }
+      catch (error) { native.close(); throw error }
+    }
+    else progress({ stage: '启动本地 Perfetto 引擎', fraction: 0.03 })
+    const engine: PerfettoEngine | NativePerfettoEngine = native ?? new PerfettoEngine()
     try {
       await engine.initialize()
       const fingerprint = await streamTraceFile(file, async (bytes, loaded) => {
@@ -32,7 +42,7 @@ export class PerfettoParser implements TraceFileParser {
       const tracks = (await engine.query('SELECT COUNT(*) AS count FROM track'))[0]!
       const counters = (await engine.query('SELECT COUNT(*) AS count FROM counter'))[0]!
       const manifest = await fetch('/vendor/perfetto/manifest.json').then(response => response.json()) as { version: string }
-      const metadata: SourceMetadata = { id: crypto.randomUUID(), filename: file.name, bytes: file.size, fingerprint, parserId: this.id, parserVersion: '1', start: integer(summary.start), end: integer(summary.end), eventCount: number(summary.count), incompleteCount: number(summary.incomplete), trackCount: number(tracks.count), counterCount: number(counters.count), engineVersion: manifest.version }
+      const metadata: SourceMetadata = { id: crypto.randomUUID(), filename: file.name, bytes: file.size, fingerprint, parserId: this.id, parserVersion: '1', start: integer(summary.start), end: integer(summary.end), eventCount: number(summary.count), incompleteCount: number(summary.incomplete), trackCount: number(tracks.count), counterCount: number(counters.count), engineVersion: native ? `${manifest.version} · 原生` : manifest.version }
       progress({ stage: '读取轨道元数据', fraction: 0.96 })
       return new PerfettoSource(engine, metadata)
     } catch (error) { engine.close(); throw error }
@@ -41,7 +51,7 @@ export class PerfettoParser implements TraceFileParser {
 
 class PerfettoSource implements ParsedTraceSource {
   private trackMetadata: Promise<ReturnType<typeof buildTrackHierarchy>> | null = null
-  constructor(private readonly engine: PerfettoEngine, readonly metadata: SourceMetadata) {}
+  constructor(private readonly engine: PerfettoEngine | NativePerfettoEngine, readonly metadata: SourceMetadata) {}
   tracks() { return this.trackMetadata ??= this.readTracks() }
   private async readTracks() {
     const rows = await this.engine.query(`SELECT track.id, track.name, track.type, track.parent_id,
@@ -81,8 +91,8 @@ class PerfettoSource implements ParsedTraceSource {
     const row = rows[0]!
     return { count: number(row.count), sumDuration: integer(row.sum_duration), unionDuration: integer(row.union_duration) }
   }
-  groupedStatistics(range: TimeRange, groups: TrackGroup[]) { return queryGroupedStatistics(this.engine, range, groups, this.metadata.end) }
-  activity(range: TimeRange, groups: TrackGroup[], buckets: number) { return queryActivity(this.engine, range, groups, buckets, this.metadata.end) }
+  groupedStatistics(range: TimeRange, groups: TrackGroup[], excludes?: NameExcludes) { return queryGroupedStatistics(this.engine, range, groups, this.metadata.end, excludes) }
+  activity(range: TimeRange, groups: TrackGroup[], buckets: number, excludes?: NameExcludes) { return queryActivity(this.engine, range, groups, buckets, this.metadata.end, excludes) }
   async search(value: string, limit = 100) {
     const literal = value.replaceAll("'", "''")
     return (await this.engine.query(`SELECT id, track_id, name, ts, dur, depth, arg_set_id FROM slice WHERE INSTR(LOWER(name), LOWER('${literal}')) > 0 ORDER BY ts, id LIMIT ${Math.min(200, Math.max(1, Math.trunc(limit)))}`)).map(row => this.span(row))

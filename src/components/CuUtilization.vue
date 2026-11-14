@@ -46,12 +46,14 @@ function refresh(): void {
   loading.value = !!store.displayedSources.length
   if (!store.displayedSources.length) return
   const period = { ...range.value }
-  const queries = store.displayedSources.map(source => ({ source, key: `${source.source.metadata.id}:${source.offset}:${period.start}:${period.end}` }))
+  // 统计口径与显示一致：隐藏 wait / gap 时不纳入利用率统计（SQL 按名称前缀排除）。
+  const excludes = store.statisticsExcludes
+  const queries = store.displayedSources.map(source => ({ source, key: `${source.source.metadata.id}:${source.offset}:${period.start}:${period.end}:${excludes.join(',')}` }))
   query.schedule(async () => {
     const values = await Promise.all(queries.map(async ({ source, key }) => {
       const cached = cache.get(key)
       if (cached) return cached
-      const result = await source.cuStatistics(period)
+      const result = await source.cuStatistics(period, excludes)
       cache.set(key, result)
       if (cache.size > 16) cache.delete(cache.keys().next().value!)
       return result
@@ -61,7 +63,7 @@ function refresh(): void {
 }
 
 watch(() => store.selection, value => { scope.value = value ? 'selection' : 'full' })
-watch([() => store.displayedSources, range], refresh, { immediate: true })
+watch([() => store.displayedSources, range, () => store.statisticsExcludes], refresh, { immediate: true })
 onBeforeUnmount(() => query.cancel())
 </script>
 
@@ -75,7 +77,7 @@ onBeforeUnmount(() => query.cancel())
       <span class="utilization-period" :title="`${range.start} → ${range.end} ns`">{{ formatTime(range.start) }} → {{ formatTime(range.end) }}</span>
       <span v-if="loading" class="utilization-loading" role="status"><LoaderCircle :size="13" class="spin" />正在统计…</span>
     </div>
-    <div class="utilization-description"><Info :size="13" /><p>按任务记录估算：每个 CU 的活动时间并集 ÷ 统计时长。重叠任务只计一次，未记录任务的时段按无活动计；仅包含已记录 CU，不代表硬件计数器测得的计算单元忙碌率。</p></div>
+    <div class="utilization-description"><Info :size="13" /><p>按任务记录估算：每个 CU 的活动时间并集 ÷ 统计时长。重叠任务只计一次，未记录任务的时段按无活动计；隐藏 wait / gap 时二者不纳入统计；仅包含已记录 CU，不代表硬件计数器测得的计算单元忙碌率。</p></div>
     <div v-if="!store.displayedSources.length" class="utilization-empty">{{ store.sources.length ? '在左侧勾选文件后查看 CU 利用率。' : '导入记录后即可查看 CU 利用率。' }}</div>
     <div v-else-if="error" class="utilization-error" role="alert"><p>利用率统计失败：{{ error }}</p><button class="subtle-button" @click="refresh">重新计算</button></div>
     <template v-else>

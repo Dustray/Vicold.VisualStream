@@ -1,16 +1,25 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Palette, Settings2, ShieldCheck } from 'lucide-vue-next'
+import { computed, ref } from 'vue'
+import { Cpu, Palette, Settings2, ShieldCheck } from 'lucide-vue-next'
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 import Button from './ui/Button.vue'
 import ThemeSelect from './ThemeSelect.vue'
 import { parseMilliseconds } from '../core/time'
+import { enginePreference, isDesktopHost, setEnginePreference } from '../core/engine-preference'
 import { useReplayStore } from '../stores/replay'
 
 withDefaults(defineProps<{ initialTab?: 'appearance' | 'session' }>(), { initialTab: 'appearance' })
 const store = useReplayStore()
 const timeInput = ref('')
 const customSpeed = ref('')
+const desktop = ref<boolean | null>(null)
+isDesktopHost().then(value => { desktop.value = value })
+// 探测完成（true）才显示引擎区块；浏览器版（false）与探测中（null）都不显示。
+const nativeAvailable = computed(() => desktop.value === true)
+function onEngineChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'auto' || value === 'wasm' || value === 'native') setEnginePreference(value)
+}
 
 function seekInput(): void {
   const value = parseMilliseconds(timeInput.value)
@@ -43,6 +52,20 @@ function offsetChanged(sourceId: string, event: Event): void {
       <p class="settings-description">主题选择会自动保存在当前设备。选择「跟随系统」后，界面会随系统的明亮或深暗模式切换。</p>
     </TabsContent>
     <TabsContent value="session" class="settings-tab-content">
+      <template v-if="nativeAvailable">
+        <div class="settings-appearance-row">
+          <div><h3>解析引擎</h3><p>选择 trace 的解析后端，导入新文件时生效</p></div>
+          <label class="theme-select" title="选择解析引擎，自动记住选择">
+            <Cpu :size="14" />
+            <select :value="enginePreference" aria-label="解析引擎" @change="onEngineChange">
+              <option value="auto">自动</option>
+              <option value="wasm">浏览器 WASM</option>
+              <option value="native">原生 Trace Processor</option>
+            </select>
+          </label>
+        </div>
+        <p class="settings-description">自动模式下，超过 400 MB 的文件自动使用原生引擎解析，其余文件使用浏览器 WASM 引擎。也可强制固定其中一种；原生引擎使用独立本地进程，不受浏览器约 2 GB 内存上限约束，每个导入来源对应一个本地进程，关闭来源后自动回收。</p>
+      </template>
       <div class="settings-grid">
         <label>计算模式<span>{{ store.computeModelLabel }} v1</span></label>
         <label>源文件解析器<span>Perfetto v1</span></label>
