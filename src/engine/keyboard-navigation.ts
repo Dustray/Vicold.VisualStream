@@ -57,12 +57,14 @@ export class KeyboardNavigation {
     this.lastWall = wall
     if (elapsed > 0) {
       const held = wall - this.started - 80
+      // 加速积分：前 1200 ms 平滑加速（立方缓入），此后以 2×/秒 的斜率继续，
+      // 使长按稳态速度收敛到初始速度的 3 倍（1 + 2）。
       const integral = (time: number): number => {
         const progress = Math.max(0, Math.min(1, time / 1200))
-        return 1200 * (progress ** 3 - progress ** 4 / 2) + Math.max(0, time - 1200)
+        return 1200 * (progress ** 3 - progress ** 4 / 2) + 2 * Math.max(0, time - 1200)
       }
       const speed = 1 + (integral(held) - integral(held - elapsed)) / elapsed
-      this.step(this.current, elapsed, Math.max(1, Math.min(2, speed)))
+      this.step(this.current, elapsed, Math.max(1, Math.min(3, speed)))
     }
     this.schedule()
   }

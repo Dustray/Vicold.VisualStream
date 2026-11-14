@@ -215,14 +215,17 @@ describe('independent replay sessions', () => {
     for (const source of raw) expect(source.close).not.toHaveBeenCalled()
   })
 
-  it('uses the selected default mode for history and restores the mode from a project', async () => {
+  it('opens history files with their last successful mode and restores the mode from a project', async () => {
     const first = sessions.activeSession
     await sessions.activeSession.store.setComputeModel('megakernel')
     await first.store.importFiles([new File(['one'], 'gpu0.trace')])
     const second = sessions.createSession()
     await second.store.setComputeModel('default')
+    // 历史文件记住上次打开成功的计算模式（megakernel），点击时直接按该模式打开，
+    // 不随当前会话所选项改变。
     await second.store.openHistory('a'.repeat(64))
-    expect(second.store.sources[0]!.modelId).toBe('default')
+    expect(second.store.sources[0]!.modelId).toBe('megakernel')
+    expect(second.store.computeModelId).toBe('megakernel')
     await sessions.openProject(new File([JSON.stringify({ ...project(), computeModel: { id: 'default', version: '1' } })], 'default.vstream.json'))
     expect(sessions.activeSession.store.computeModelId).toBe('default')
     expect(sessions.activeSession.store.sources[0]!.device).toBeNull()

@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { eventColor as baseEventColor, palette } from './time'
+import { eventColor as baseEventColor, gapEventColor, isGapEvent, isWaitEvent, palette, waitEventColor } from './time'
 
 export type ThemePreference = 'classic' | 'light' | 'dark' | 'system'
 export type ResolvedTheme = Exclude<ThemePreference, 'system'>
@@ -77,6 +77,9 @@ export function themeColor(token: ThemeToken, fallback: string): string {
 }
 
 export function operatorColor(name: string): string {
+  // wait（kernel 内 barrier 等待）/ gap（跨 launch 空泡）保持语义色不变，不参与浅色主题算子色轮换。
+  if (isWaitEvent(name)) return resolvedTheme.value === 'light' ? '#8e5d09' : waitEventColor
+  if (isGapEvent(name)) return resolvedTheme.value === 'light' ? '#8794a6' : gapEventColor
   const color = baseEventColor(name)
   return resolvedTheme.value === 'light' ? lightOperators[palette.indexOf(color)]! : color
 }

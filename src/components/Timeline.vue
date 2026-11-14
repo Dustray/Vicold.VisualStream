@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronsDownUp, ChevronsUpDown, Crosshair, Expand, Focus, LoaderCircle, Minus, Plus } from 'lucide-vue-next'
-import { duration, formatTime } from '../core/time'
+import { duration, formatTime, isGapEvent, isWaitEvent } from '../core/time'
 import { operatorColor as eventColor, operatorOpacity, resolvedTheme, themeColor } from '../core/theme'
 import type { ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
 import { useReplayStore } from '../stores/replay'
@@ -59,6 +59,7 @@ let queryRequested = false
 let disposed = false
 let queryVersion = 0
 let data = new Map<string, TimelineTrackData>()
+const hiddenSpan = (span: { item: { name?: string } }): boolean => (store.hideWaitEvents && isWaitEvent(span.item.name ?? '')) || (store.hideGapEvents && isGapEvent(span.item.name ?? ''))
 const verticalMotion = new ScrollMotion(
   () => scroller.value?.scrollTop ?? 0,
   () => scroller.value ? scroller.value.scrollHeight - scroller.value.clientHeight : 0,
@@ -281,6 +282,8 @@ function draw(): void {
         const binSpan = bins[binIndex]
         const span = eventSpan && (!binSpan || eventSpan.end - eventSpan.start >= binSpan.end - binSpan.start) ? geometry.events[eventIndex++]! : bins[binIndex++]!
         if (span.start >= end || span.end <= start) continue
+        // wait / gap 一键隐藏：被隐藏的语义事件不绘制、不参与命中检测（原始数据与缓存保持完整）。
+        if (hiddenSpan(span)) continue
         const left = Math.max(gutter, gutter + (span.start - start) * scale)
         const right = Math.min(width - 13, gutter + (span.end - start) * scale)
         if (right < gutter || left > width) continue
@@ -489,6 +492,7 @@ function overviewMove(event: PointerEvent): void {
 function overviewUp(event: PointerEvent): void { overviewGesture = null; if (overviewCanvas.value?.hasPointerCapture(event.pointerId)) overviewCanvas.value.releasePointerCapture(event.pointerId) }
 
 watch(() => [store.viewport, store.rows, store.loading], invalidate)
+watch(() => [store.hideWaitEvents, store.hideGapEvents], () => { updateData(); scheduleBackground() })
 watch(() => store.displayedSources, () => { stopMotion(); queryVersion++; geometryCache.clear(); invalidate() })
 watch(() => [store.currentTime, store.selection, store.bookmarks], scheduleOverlay, { deep: false })
 watch(() => [store.selectedEvent, store.selectedCuId], scheduleBackground)

@@ -1,7 +1,8 @@
-import type { ActivityBin, SqlRow, TimeRange, TrackGroup } from '../../core/types'
+import type { ActivityBin, NameExcludes, SqlRow, TimeRange, TrackGroup } from '../../core/types'
 import { timeBuckets } from '../../core/time'
+import { nameExclusionSql } from './grouped-statistics'
 
-export async function queryActivity(engine: { query(sql: string): Promise<SqlRow[]> }, range: TimeRange, groups: TrackGroup[], buckets: number, traceEnd: bigint): Promise<ActivityBin[]> {
+export async function queryActivity(engine: { query(sql: string): Promise<SqlRow[]> }, range: TimeRange, groups: TrackGroup[], buckets: number, traceEnd: bigint, excludes?: NameExcludes): Promise<ActivityBin[]> {
   const bins = timeBuckets(range, buckets).map(bin => ({ ...bin, busyDuration: 0n }))
   const members = groups.flatMap((group, index) => [...new Set(group.trackIds)].filter(Number.isSafeInteger).map(track => `(${index}, ${track})`))
   if (!bins.length || !members.length) return bins
@@ -10,7 +11,7 @@ export async function queryActivity(engine: { query(sql: string): Promise<SqlRow
     clipped AS (
       SELECT group_index, slice.id, MAX(ts, ${range.start}) AS begin_ns, MIN(${end}, ${range.end}) AS end_ns
       FROM slice JOIN members ON slice.track_id = members.track_id
-      WHERE ts < ${range.end} AND ${end} > ${range.start} AND dur != 0
+      WHERE ts < ${range.end} AND ${end} > ${range.start} AND dur != 0${nameExclusionSql(excludes)}
     ), ordered AS (
       SELECT *, MAX(end_ns) OVER (PARTITION BY group_index ORDER BY begin_ns, end_ns, id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS previous_end FROM clipped
     ), segmented AS (

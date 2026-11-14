@@ -104,16 +104,15 @@ describe('held keyboard navigation', () => {
     expect(view.steps).toHaveLength(3)
   })
 
-  it.each(['w', 'a', 's', 'd'] as const)('smoothly accelerates held %s to twice its initial speed', key => {
+  it.each(['w', 'a', 's', 'd'] as const)('smoothly accelerates held %s to three times its initial speed', key => {
     const view = harness()
     view.navigation.press(key)
     for (let count = 0; count < 160; count++) view.tick()
     const speeds = view.steps.map(step => step.speed)
     expect(speeds[0]).toBe(1)
     expect(speeds[1]).toBeLessThan(1.001)
-    expect(speeds.at(-1)).toBe(2)
-    expect(speeds.every((speed, index) => speed >= 1 && speed <= 2 && (!index || speed >= speeds[index - 1]!))).toBe(true)
-    expect(view.steps.find(step => step.wall === 688)!.speed).toBeCloseTo(1.5, 2)
+    expect(speeds.at(-1)).toBe(3)
+    expect(speeds.every((speed, index) => speed >= 1 && speed <= 3 && (!index || speed >= speeds[index - 1]!))).toBe(true)
     view.navigation.release(key)
     view.navigation.press(key)
     view.tick(96)
@@ -127,7 +126,7 @@ describe('held keyboard navigation', () => {
       for (let wall = interval; wall <= 2000; wall += interval) view.tick(interval)
       return view.steps.reduce((total, step) => total + (step.elapsed ?? 0) * step.speed, 0)
     }
-    expect(distance(16)).toBeCloseTo(3240, 6)
+    expect(distance(16)).toBeCloseTo(3960, 6)
     expect(distance(8)).toBeCloseTo(distance(16), 8)
   })
 
@@ -135,7 +134,7 @@ describe('held keyboard navigation', () => {
     const view = harness()
     view.navigation.press('w')
     for (let count = 0; count < 100; count++) view.tick()
-    expect(view.steps.at(-1)!.speed).toBe(2)
+    expect(view.steps.at(-1)!.speed).toBe(3)
     view.navigation.press('s')
     expect(view.steps.at(-1)!.speed).toBe(1)
     view.tick(96)

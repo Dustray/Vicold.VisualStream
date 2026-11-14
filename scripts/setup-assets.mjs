@@ -52,6 +52,7 @@ if (!manifest || process.argv.includes('--refresh')) {
 console.log(`Perfetto pinned: ${manifest.version}`)
 
 for (const [name, expected] of Object.entries(manifest.files)) {
+  if (name.startsWith('native/')) continue // 原生 sidecar 位于 src-tauri/binaries，由下方独立流程校验
   let valid = false
   try { valid = createHash('sha256').update(await readFile(resolve(directory, name))).digest('hex') === expected.sha256 } catch {}
   if (valid) continue
@@ -72,4 +73,56 @@ if (!manifest.files['trace_processor_memory64.wasm']) {
   await writeFile(resolve(directory, name), bytes)
   manifest.files[name] = { bytes: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') }
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
+}
+
+// 原生 Trace Processor sidecar（桌面版可选的原生解析后端）。
+// Tauri externalBin 约定：src-tauri/binaries/<name>-<target_triple>[-.exe]。
+// 版本与 WASM 引擎同源锁定（v59.1-79997ada9），LUCI 产物带官方 sha256。
+const nativeTargets = {
+  'win32-x64': { triple: 'x86_64-pc-windows-msvc', arch: 'windows-amd64', name: 'trace_processor_shell.exe' },
+  'linux-x64': { triple: 'x86_64-unknown-linux-gnu', arch: 'linux-amd64', name: 'trace_processor_shell' },
+  'linux-arm64': { triple: 'aarch64-unknown-linux-gnu', arch: 'linux-arm64', name: 'trace_processor_shell' },
+  'darwin-x64': { triple: 'x86_64-apple-darwin', arch: 'mac-amd64', name: 'trace_processor_shell' },
+  'darwin-arm64': { triple: 'aarch64-apple-darwin', arch: 'mac-arm64', name: 'trace_processor_shell' },
+}
+const nativeKey = `native/${process.platform}-${process.arch}`
+const target = nativeTargets[`${process.platform}-${process.arch}`]
+const binariesDirectory = resolve('src-tauri', 'binaries')
+if (!target) {
+  console.log(`No native trace_processor sidecar for ${nativeKey}; desktop builds will fall back to WASM.`)
+} else {
+  await mkdir(binariesDirectory, { recursive: true })
+  const sidecarName = `trace_processor_shell-${target.triple}${target.name.endsWith('.exe') ? '.exe' : ''}`
+  const sidecarPath = resolve(binariesDirectory, sidecarName)
+  // LUCI 产物目录使用短版本号（如 v59.1）；部分网络环境无法直连 commondatastorage.googleapis.com，
+  // 追加等效的 storage.googleapis.com 桶域名作为镜像。
+  const shortVersion = manifest.version.split('-')[0]
+  const urls = [
+    `https://commondatastorage.googleapis.com/perfetto-luci-artifacts/${shortVersion}/${target.arch}/${target.name}`,
+    `https://storage.googleapis.com/perfetto-luci-artifacts/${shortVersion}/${target.arch}/${target.name}`,
+  ]
+  let entry = manifest.files[nativeKey]
+  let valid = false
+  if (entry) {
+    try { valid = createHash('sha256').update(await readFile(sidecarPath)).digest('hex') === entry.sha256 } catch {}
+  }
+  if (!valid) {
+    console.log(`Downloading native trace_processor ${manifest.version}/${target.arch}`)
+    let bytes = null
+    for (const url of urls) {
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(300000) })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        bytes = new Uint8Array(await response.arrayBuffer())
+        break
+      } catch (error) { console.log(`Retry via mirror: ${error instanceof Error ? error.message : String(error)}`) }
+    }
+    if (!bytes) throw new Error(`${target.name}: download failed`)
+    const checksum = createHash('sha256').update(bytes).digest('hex')
+    await writeFile(sidecarPath, bytes)
+    entry = { bytes: bytes.byteLength, sha256: checksum, url: urls[0], triple: target.triple }
+    manifest.files[nativeKey] = entry
+    await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
+  }
+  console.log(`Native trace_processor ready: src-tauri/binaries/${sidecarName}`)
 }

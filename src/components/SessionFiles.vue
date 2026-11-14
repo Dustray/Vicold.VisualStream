@@ -3,8 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } f
 import { ChevronDown, ChevronRight, Cpu, FileChartColumn, FolderOpen, History, Layers3, X } from 'lucide-vue-next'
 import { formatBytes } from '../core/time'
 import { useReplayStore } from '../stores/replay'
+import type { ReplayDataSource } from '../core/types'
 
 const store = useReplayStore()
+const sourceDevices = (source: ReplayDataSource) => source.devices ?? (source.device ? [source.device] : [])
 const sessionExpanded = toRef(store.ui, 'sessionExpanded')
 const historyExpanded = toRef(store.ui, 'historyExpanded')
 const splitRatio = toRef(store.ui, 'fileSplitRatio')
@@ -76,6 +78,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => { observer?.disconnect(); window.removeEventListener('blur', resizeEnd); resizeEnd() })
 const inSession = (fingerprint: string) => store.sources.some(source => source.source.metadata.fingerprint === fingerprint)
+const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monokernel' : modelId === 'megakernel' ? 'Megakernel' : '默认'
 </script>
 
 <template>
@@ -92,7 +95,7 @@ const inSession = (fingerprint: string) => store.sources.some(source => source.s
             <FileChartColumn :size="15" /><span><strong>{{ source.source.metadata.filename }}</strong><small>{{ formatBytes(source.source.metadata.bytes) }}<span>·</span>Perfetto</small></span>
           </button>
           <button class="file-remove" :aria-label="`移除 ${source.source.metadata.filename}`" :disabled="store.loading" @click.stop="store.removeSource(source.source.metadata.id)"><X :size="12" /></button>
-          <div v-if="source.device" class="file-resource"><span class="tree-line" /><Cpu :size="12" /><span>{{ source.device.label }}</span><span v-if="source.device.rank !== null" class="file-rank">Rank {{ source.device.rank }}</span><span>{{ source.device.cus.length }} CU</span></div>
+          <div v-if="sourceDevices(source).length" class="file-resource-list"><div v-for="device in sourceDevices(source)" :key="device.id" class="file-resource"><span class="tree-line" /><Cpu :size="12" /><span>{{ device.label }}</span><span v-if="device.rank !== null" class="file-rank">Rank {{ device.rank }}</span><span>{{ device.cus.length }} CU</span></div></div>
           <div v-else class="file-resource"><span class="tree-line" /><Layers3 :size="12" /><span>原始轨道</span><span>{{ source.source.metadata.trackCount }} 条</span></div>
         </div>
         <div v-if="!store.sources.length" class="sidebar-empty"><FolderOpen :size="24" /><p>将 trace 拖放到此处</p><span>或使用上方导入按钮</span></div>
@@ -132,7 +135,7 @@ const inSession = (fingerprint: string) => store.sources.some(source => source.s
     </button>
     <div v-show="historyExpanded" id="history-file-list" class="sidebar-panel-body history-file-list">
       <div v-for="file in store.historyFiles" :key="file.fingerprint" class="history-entry">
-        <button class="history-file" :title="file.filename" :aria-label="`打开历史文件 ${file.filename}`" :disabled="store.loading" @click="store.openHistory(file.fingerprint)"><History :size="14" /><span><strong>{{ file.filename }}</strong><small>{{ formatBytes(file.bytes) }} · {{ inSession(file.fingerprint) ? '当前会话中' : '添加到当前会话' }}</small></span></button>
+        <button class="history-file" :title="file.filename" :aria-label="`打开历史文件 ${file.filename}`" :disabled="store.loading" @click="store.openHistory(file.fingerprint)"><History :size="14" /><span><strong>{{ file.filename }}</strong><small>{{ formatBytes(file.bytes) }} · {{ historyModelLabel(file.computeModelId) }} · {{ inSession(file.fingerprint) ? '当前会话中' : '添加到当前会话' }}</small></span></button>
         <button class="file-remove" :aria-label="`从历史记录中移除 ${file.filename}`" @click="store.removeHistory(file.fingerprint)"><X :size="12" /></button>
       </div>
       <p v-if="!store.historyFiles.length" class="history-empty">{{ store.historyLoading ? '正在读取历史文件…' : '导入的文件会保存在本机，方便再次打开。' }}</p>
