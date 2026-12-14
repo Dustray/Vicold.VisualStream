@@ -85,6 +85,41 @@ test('real TP1 reports full and selected CU utilization, supports sorting and CU
   expect(errors).toEqual([])
 })
 
+test('filters CU rows, active tasks and stages by card within one Monokernel trace', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('combobox', { name: '导入计算模式' }).selectOption('monokernel')
+  const traceEvents = [0, 1].flatMap(rank => {
+    const pid = 100 + rank
+    const stage = 200 + rank
+    return [
+      { ph: 'M', name: 'process_name', pid, tid: 0, args: { name: `rank ${rank} per-CU occupancy` } },
+      { ph: 'M', name: 'thread_name', pid, tid: pid, args: { name: 'SE0.SH0.CU0 (80 blocks)' } },
+      { ph: 'X', pid, tid: pid, name: `task_${rank}`, ts: 0, dur: rank ? 500 : 1000 },
+      { ph: 'M', name: 'process_name', pid: stage, tid: 0, args: { name: `rank ${rank} (device stages)` } },
+      { ph: 'M', name: 'thread_name', pid: stage, tid: stage, args: { name: 'decode steps' } },
+      { ph: 'X', pid: stage, tid: stage, name: `stage_${rank}`, ts: 0, dur: 1000 },
+    ]
+  })
+  await page.getByTestId('trace-input').setInputFiles({ name: 'multi.perfetto.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ traceEvents })) })
+  const cards = page.locator('.device-section')
+  await expect(cards).toHaveCount(2)
+  const filter = page.getByRole('combobox', { name: '筛选计算卡', exact: true })
+  await filter.selectOption({ index: 2 })
+  await expect(cards).toHaveCount(1)
+  await expect(cards).toContainText('Rank 1')
+  await page.getByRole('button', { name: '当前任务', exact: true }).click()
+  const tasks = page.locator('.tasks-view tbody')
+  await expect(tasks.locator('tr')).toHaveCount(2)
+  await expect(tasks).toContainText('task_1')
+  await expect(tasks).toContainText('stage_1')
+  await page.getByRole('button', { name: 'CU 利用率', exact: true }).click()
+  expect(await verifyTotals(page, 1)).toBe(50)
+  await filter.selectOption({ index: 1 })
+  await expect(page.locator('.utilization-total')).toHaveText('100.00%')
+  await filter.selectOption({ label: '所有计算卡' })
+  expect(await verifyTotals(page, 2)).toBe(75)
+})
+
 test('real TP2 aggregates both cards, filters by device and recomputes offsets and empty selections', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))

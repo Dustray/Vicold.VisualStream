@@ -24,7 +24,7 @@ describe('held keyboard navigation', () => {
   it.each(['w', 'a', 's', 'd'] as const)('keeps a short %s tap as exactly one step', key => {
     const view = harness()
     view.navigation.press(key)
-    view.tick(40)
+    view.tick(key === 'w' || key === 's' ? 50 : 80)
     view.navigation.release(key)
     view.tick(600)
     expect(view.steps).toEqual([{ key, elapsed: null, speed: 1, wall: 0 }])
@@ -37,9 +37,9 @@ describe('held keyboard navigation', () => {
     view.navigation.press('w')
     for (let count = 0; count < 40; count++) view.tick()
     const continuous = view.steps.filter(step => step.elapsed !== null)
-    expect(continuous[0]!.wall).toBe(96)
-    expect(continuous.length).toBe(35)
-    expect(continuous.reduce((total, step) => total + step.elapsed!, 0)).toBe(560)
+    expect(continuous[0]).toMatchObject({ wall: 64, elapsed: 14 })
+    expect(continuous.length).toBe(37)
+    expect(continuous.reduce((total, step) => total + step.elapsed!, 0)).toBe(590)
     expect(continuous.every((step, index) => !index || step.wall - continuous[index - 1]!.wall === 16)).toBe(true)
     view.navigation.release('w')
     const count = view.steps.length
@@ -104,29 +104,37 @@ describe('held keyboard navigation', () => {
     expect(view.steps).toHaveLength(3)
   })
 
-  it.each(['w', 'a', 's', 'd'] as const)('smoothly accelerates held %s to three times its initial speed', key => {
+  it.each([['w', 1.2, 7], ['a', 1, 3], ['s', 1.2, 7], ['d', 1, 3]] as const)('accelerates held %s from %sx to %sx', (key, initial, maximum) => {
     const view = harness()
     view.navigation.press(key)
     for (let count = 0; count < 160; count++) view.tick()
-    const speeds = view.steps.map(step => step.speed)
-    expect(speeds[0]).toBe(1)
-    expect(speeds[1]).toBeLessThan(1.001)
-    expect(speeds.at(-1)).toBe(3)
-    expect(speeds.every((speed, index) => speed >= 1 && speed <= 3 && (!index || speed >= speeds[index - 1]!))).toBe(true)
+    const speeds = view.steps.slice(1).map(step => step.speed)
+    expect(speeds[0]).toBeCloseTo(initial, 2)
+    expect(speeds.at(-1)).toBe(maximum)
+    expect(speeds.every((speed, index) => speed >= initial && speed <= maximum && (!index || speed >= speeds[index - 1]!))).toBe(true)
     view.navigation.release(key)
     view.navigation.press(key)
-    view.tick(96)
-    expect(view.steps.at(-1)!.speed).toBeLessThan(1.001)
+    view.tick(key === 'w' || key === 's' ? 66 : 96)
+    expect(view.steps.at(-1)!.speed).toBeCloseTo(initial, 2)
   })
 
-  it('integrates acceleration equally at different display frame rates', () => {
+  it.each(['w', 's'] as const)('reaches full %s speed one second after keydown including the tap delay', key => {
+    const view = harness()
+    view.navigation.press(key)
+    for (let time = 0; time < 1000; time += 8) view.tick(8)
+    expect(view.steps.at(-1)!.speed).toBeLessThan(7)
+    view.tick(8)
+    expect(view.steps.at(-1)!.speed).toBe(7)
+  })
+
+  it.each([['d', 3960], ['w', 10895], ['s', 10895]] as const)('integrates %s acceleration equally at different display frame rates', (key, expected) => {
     const distance = (interval: number) => {
       const view = harness()
-      view.navigation.press('d')
+      view.navigation.press(key)
       for (let wall = interval; wall <= 2000; wall += interval) view.tick(interval)
       return view.steps.reduce((total, step) => total + (step.elapsed ?? 0) * step.speed, 0)
     }
-    expect(distance(16)).toBeCloseTo(3960, 6)
+    expect(distance(16)).toBeCloseTo(expected, 6)
     expect(distance(8)).toBeCloseTo(distance(16), 8)
   })
 
@@ -134,13 +142,13 @@ describe('held keyboard navigation', () => {
     const view = harness()
     view.navigation.press('w')
     for (let count = 0; count < 100; count++) view.tick()
-    expect(view.steps.at(-1)!.speed).toBe(3)
+    expect(view.steps.at(-1)!.speed).toBe(7)
     view.navigation.press('s')
     expect(view.steps.at(-1)!.speed).toBe(1)
     view.tick(96)
     view.navigation.release('s')
     view.tick()
     expect(view.steps.at(-1)).toMatchObject({ key: 'w', elapsed: 16 })
-    expect(view.steps.at(-1)!.speed).toBeLessThan(1.001)
+    expect(view.steps.at(-1)!.speed).toBeCloseTo(1.2, 2)
   })
 })
