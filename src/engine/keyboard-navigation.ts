@@ -1,5 +1,8 @@
 export type NavigationKey = 'w' | 'a' | 's' | 'd'
 
+const zoomDelay = 50
+const isZoomKey = (key: NavigationKey) => key === 'w' || key === 's'
+
 interface FrameScheduler {
   now(): number
   request(callback: (time: number) => void): number
@@ -9,7 +12,7 @@ interface FrameScheduler {
 export class KeyboardNavigation {
   private readonly held = new Set<NavigationKey>()
   private current: NavigationKey | null = null
-  private started = 0
+  private continuousStart = 0
   private lastWall = 0
   private frame: number | null = null
 
@@ -24,7 +27,8 @@ export class KeyboardNavigation {
     if (repeat || this.held.has(key)) return
     this.held.add(key)
     this.current = key
-    this.started = this.lastWall = this.scheduler.now()
+    this.lastWall = this.scheduler.now()
+    this.continuousStart = this.lastWall + (isZoomKey(key) ? zoomDelay : 80)
     this.step(key, null, 1)
     this.schedule()
   }
@@ -35,8 +39,7 @@ export class KeyboardNavigation {
     const previous = [...this.held].at(-1)
     if (!previous) { this.cancel(); return }
     this.current = previous
-    this.lastWall = this.scheduler.now()
-    this.started = this.lastWall - 80
+    this.continuousStart = this.lastWall = this.scheduler.now()
   }
 
   cancel(): void {
@@ -53,18 +56,22 @@ export class KeyboardNavigation {
   private advance(wall: number): void {
     this.frame = null
     if (this.current === null) return
-    const elapsed = Math.min(50, Math.max(0, wall - Math.max(this.lastWall, this.started + 80)))
+    const elapsed = Math.min(50, Math.max(0, wall - Math.max(this.lastWall, this.continuousStart)))
     this.lastWall = wall
     if (elapsed > 0) {
-      const held = wall - this.started - 80
-      // 加速积分：前 1200 ms 平滑加速（立方缓入），此后以 2×/秒 的斜率继续，
-      // 使长按稳态速度收敛到初始速度的 3 倍（1 + 2）。
+      const held = wall - this.continuousStart
+      const zoom = isZoomKey(this.current)
+      const initial = zoom ? 1.2 : 1
+      const maximum = zoom ? 7 : 3
+      const rampDuration = zoom ? 1000 - zoomDelay : 1200
+      // 按帧间隔积分，缩放从按下起一秒达到满速，平移保留原起步曲线。
       const integral = (time: number): number => {
-        const progress = Math.max(0, Math.min(1, time / 1200))
-        return 1200 * (progress ** 3 - progress ** 4 / 2) + 2 * Math.max(0, time - 1200)
+        const progress = Math.max(0, Math.min(1, time / rampDuration))
+        const ramp = rampDuration * (progress ** 3 - progress ** 4 / 2)
+        return (zoom ? ramp : ramp / 2) + Math.max(0, time - rampDuration)
       }
-      const speed = 1 + (integral(held) - integral(held - elapsed)) / elapsed
-      this.step(this.current, elapsed, Math.max(1, Math.min(3, speed)))
+      const speed = initial + (maximum - initial) * (integral(held) - integral(held - elapsed)) / elapsed
+      this.step(this.current, elapsed, Math.max(initial, Math.min(maximum, speed)))
     }
     this.schedule()
   }

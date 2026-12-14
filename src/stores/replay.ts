@@ -127,7 +127,15 @@ function setupReplay() {
   const displayedSources = computed(() => selectedSources.value.filter(source => !selectedDeviceId.value || sourceDevices(source).some(device => device.id === selectedDeviceId.value)))
   const devices = computed(() => selectedSources.value.flatMap(sourceDevices))
   const cus = computed(() => devices.value.flatMap(device => device.cus))
-  const displayedDevices = computed(() => displayedSources.value.flatMap(sourceDevices))
+  const displayedDevices = computed(() => selectedDeviceId.value ? devices.value.filter(device => device.id === selectedDeviceId.value) : devices.value)
+  const activeTrackIds = computed(() => {
+    if (!selectedDeviceId.value) return
+    const device = displayedDevices.value[0]
+    if (!device) return
+    const tracks = device.cus.flatMap(cu => cu.groups.flatMap(group => group.trackIds))
+    for (const stage of device.stageTracks ?? []) tracks.push(stage.id)
+    return tracks
+  })
   // 资源矩阵设备折叠：单个设备切换；全部折叠 / 展开基于当前显示的设备集合。
   function toggleDeviceCompact(id: string): void {
     const next = new Set(compactDevices.value)
@@ -423,7 +431,7 @@ function setupReplay() {
     const source = sources.value.find(source => source.source.metadata.id === id)
     if (!source) return
     if (!selectedSourceIds.value.has(id)) { notify('请先勾选该文件，再定位到时间轴'); return }
-    if (selectedDeviceId.value !== source.device?.id) selectedDeviceId.value = null
+    if (!displayedSources.value.includes(source)) selectedDeviceId.value = null
     timelineFocus.value = { sourceId: id }
   }
   function toggleSource(id: string): void {
@@ -470,7 +478,10 @@ function setupReplay() {
     activeCache = null
     activeEvents.value = []
     const visible = new Set(displayedSources.value.map(source => source.source.metadata.id))
-    if (selectedEvent.value && !visible.has(selectedEvent.value.sourceId)) { selectedEvent.value = null; eventArgs.value = {} }
+    if (selectedEvent.value && (!visible.has(selectedEvent.value.sourceId) || selectedDeviceId.value && selectedEvent.value.deviceId !== selectedDeviceId.value)) {
+      selectedEvent.value = null
+      eventArgs.value = {}
+    }
     if (selectedCuId.value && !displayedDevices.value.some(device => device.cus.some(cu => cu.id === selectedCuId.value))) selectedCuId.value = null
     if (!displayedSources.value.length) { clock.pause(); clock.setBuffering(false) }
     else if (!loading.value) void refreshActive(currentTime.value, true)
@@ -550,7 +561,7 @@ function setupReplay() {
         const version = activeVersion
         const width = duration(bounds.value) / 30n > 5_000_000n ? 5_000_000n : duration(bounds.value) / 30n || 1000n
         const range = fitRange({ start: target - width / 4n, end: target + width * 3n / 4n }, bounds.value)
-        const pages = await Promise.all(displayedSources.value.map(source => source.events({ ...range, limit: 250000 }))).catch(error => { if (disposed || generation !== activeGeneration || version !== activeVersion) return null; throw error })
+        const pages = await Promise.all(displayedSources.value.map(source => source.events({ ...range, trackIds: activeTrackIds.value, limit: 250000 }))).catch(error => { if (disposed || generation !== activeGeneration || version !== activeVersion) return null; throw error })
         if (!pages) continue
         if (disposed || generation !== activeGeneration || version !== activeVersion || activeTarget !== null) continue
         if (pages.some(page => page.truncated)) throw new Error('活动窗口超过 25 万事件，请使用更小的记录或后续原生解析后端。')
