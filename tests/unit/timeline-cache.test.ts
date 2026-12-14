@@ -12,6 +12,82 @@ function request(density = true): TimelineRequest {
 }
 
 describe('timeline prefetch cache', () => {
+  it('uses the same absolute bucket grid when panning and prefetching across negative timestamps', async () => {
+    const cache = new TimelineCache()
+    const full = { ...request(), resolution: 11, range: { start: -3213n, end: 3217n } }
+    await cache.load(full)
+    await cache.load({ ...full, range: { start: -3001n, end: 3429n } })
+    await cache.load({ ...full, range: { start: -5111n, end: 5181n } })
+    const calls = vi.mocked(full.source.density).mock.calls
+    expect(calls).toHaveLength(3)
+    for (const [{ start, end, buckets }] of calls) {
+      expect(start % 32n).toBe(0n)
+      expect(end - start).toBe(32n * BigInt(buckets))
+    }
+    expect(calls[0]![0]).toMatchObject({ start: -3232n, end: 3232n })
+  })
+
+  it('limits aligned density queries including both edge buckets at large absolute timestamps', async () => {
+    const cache = new TimelineCache()
+    const origin = 10n ** 19n
+    const full = { ...request(), range: { start: origin - 1n, end: origin + 16383n } }
+    await cache.load(full)
+    const { start, end, buckets } = vi.mocked(full.source.density).mock.calls[0]![0]
+    expect(buckets).toBeLessThanOrEqual(4096)
+    expect(start).toBeLessThanOrEqual(full.range.start)
+    expect(end).toBeGreaterThanOrEqual(full.range.end)
+    expect((end - start) % BigInt(buckets)).toBe(0n)
+    expect(start % ((end - start) / BigInt(buckets))).toBe(0n)
+  })
+
+  it('aligns only the density fallback when an exact range is truncated', async () => {
+    const cache = new TimelineCache()
+    const full = { ...request(false), range: { start: 3n, end: 301n } }
+    vi.mocked(full.source.events).mockResolvedValueOnce({ events: [], truncated: true })
+    await cache.load(full)
+    expect(full.source.events).toHaveBeenCalledWith(expect.objectContaining(full.range))
+    expect(full.source.density).toHaveBeenCalledWith(expect.objectContaining({ start: 2n, end: 302n, buckets: 150 }))
+    expect(cache.covers(full)).toBe(true)
+  })
+
+  it('keeps the finer visible buckets when a wider prefetch hits the query limit', async () => {
+    const cache = new TimelineCache()
+    const full = { ...request(), range: { start: 0n, end: 7000n } }
+    await cache.load(full)
+    const visible = cache.read(full, 1)
+    const buffered = { ...full, range: { start: 0n, end: 11000n } }
+    await cache.load(buffered)
+    expect(cache.covers(buffered)).toBe(true)
+    expect(cache.read(full, 1)).toBe(visible)
+  })
+
+  it('does not reuse a composed view after its exclusions change', async () => {
+    const cache = new TimelineCache()
+    const full = request()
+    const filtered = { ...full, excludes: ['wait', 'gap'] }
+    await cache.load(full)
+    expect(cache.read(full, 1)?.bins).toHaveLength(1)
+    expect(cache.read(filtered, 1)).toBeUndefined()
+    vi.mocked(full.source.density).mockResolvedValueOnce([])
+    await cache.load(filtered)
+    expect(cache.read(filtered, 1)?.bins).toHaveLength(0)
+    expect(cache.read(full, 1)?.bins).toHaveLength(1)
+    expect(cache.read({ ...full, excludes: ['gap', 'wait'] }, 1)?.bins).toHaveLength(0)
+  })
+
+  it.each(['clear', 'retain', 'offset'])('skips the fallback query when a truncated page expires after %s', async change => {
+    const cache = new TimelineCache()
+    const full = request(false)
+    vi.mocked(full.source.events).mockResolvedValueOnce({ events: [], truncated: true })
+    const pending = cache.load(full)
+    if (change === 'clear') cache.clear()
+    else if (change === 'retain') cache.retain([full.source])
+    else full.source.offset = 1n
+    await pending
+    expect(full.source.density).not.toHaveBeenCalled()
+    expect(cache.covers(full)).toBe(false)
+  })
+
   it('reuses buffered time ranges and adjacent tracks without repeating source queries', async () => {
     const cache = new TimelineCache()
     const full = request()

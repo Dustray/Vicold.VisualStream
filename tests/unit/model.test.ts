@@ -149,6 +149,36 @@ describe('Monokernel compute interpretation', () => {
     expect(model.trackMap.get(10)).toEqual(model.trackMap.get(900))
     expect(model.trackMap.get(10)!.cuId).toBe(cus[0]!.id)
   })
+
+  it('attaches device stage threads (decode steps / grid) to the matching rank device', async () => {
+    const raw = monoSource()
+    raw.tracks = async () => [
+      { id: -1, parentId: null, name: 'rank 0 (device stages)' },
+      { id: 20, parentId: -1, name: 'decode steps', maxDepth: 3 },
+      { id: 21, parentId: -1, name: 'grid (all CUs): first block start -> last block arrival' },
+      { id: -2, parentId: null, name: 'rank 0 (per-CU occupancy)' },
+      { id: 10, parentId: -2, name: 'SE0.SH0.CU0 (80 blocks)' },
+      { id: -3, parentId: null, name: 'rank 1 (per-CU occupancy)' },
+      { id: 11, parentId: -3, name: 'SE0.SH0.CU0 (80 blocks)' },
+    ]
+    const model = await new MonokernelModel().build(raw)
+    expect(model.devices).toHaveLength(2)
+    // stage 轨道挂到同 rank 的设备；进程占位轨道不收
+    expect(model.devices[0]!.stageTracks?.map(stage => stage.id)).toEqual([20, 21])
+    expect(model.devices[1]!.stageTracks).toBeUndefined()
+    // stage 事件映射 deviceId（无 cuId），CU 事件正常
+    raw.events = vi.fn(async () => ({
+      events: [
+        { id: 1, trackId: 20, name: 'entry', depth: 0, argSetId: 0, start: 1000n, end: 4000n, incomplete: false },
+        { id: 2, trackId: 10, name: 'compute', depth: 0, argSetId: 0, start: 1000n, end: 2000n, incomplete: false },
+      ],
+      truncated: false,
+    }))
+    const events = await model.events({ start: 0n, end: 3000n })
+    expect(events.events.find(event => event.id === 1)?.deviceId).toBe(model.devices[0]!.id)
+    expect(events.events.find(event => event.id === 1)?.cuId).toBeUndefined()
+    expect(events.events.find(event => event.id === 2)).toMatchObject({ deviceId: model.devices[0]!.id, cuId: model.devices[0]!.cus[0]!.id })
+  })
 })
 
 describe('time and project validation', () => {

@@ -1,4 +1,5 @@
-import type { DensityBin, DensityQuery, SqlRow } from '../../core/types'
+import type { DensityBin, DensityQuery, NameExcludes, SqlRow } from '../../core/types'
+import { nameExclusionSql } from './grouped-statistics'
 
 export async function queryDensity(engine: { query(sql: string): Promise<SqlRow[]> }, query: DensityQuery, traceEnd: bigint): Promise<DensityBin[]> {
   if (query.end <= query.start || !Number.isFinite(query.buckets) || query.buckets <= 0 || query.trackIds?.length === 0) return []
@@ -6,10 +7,11 @@ export async function queryDensity(engine: { query(sql: string): Promise<SqlRow[
   const tracks = query.trackIds ? ` AND track_id IN (${query.trackIds.map(value => Math.trunc(value)).join(',')})` : ''
   const end = `(CASE WHEN dur < 0 THEN ${traceEnd} ELSE ts + dur END)`
   const depth = query.byDepth ? ', depth' : ''
+  const excludes = nameExclusionSql(query.excludes)
   const rows = await engine.query(`WITH clipped AS (
     SELECT id, track_id${depth}, name, ts AS event_start, ${end} AS event_end, MAX(ts, ${query.start}) AS begin_ns, MIN(${end}, ${query.end}) AS end_ns,
       CAST((MAX(ts, ${query.start}) - ${query.start}) / ${width} AS INT) AS bucket
-    FROM slice WHERE ts < ${query.end} AND ${end} > ${query.start} AND dur != 0${tracks}
+    FROM slice WHERE ts < ${query.end} AND ${end} > ${query.start} AND dur != 0${tracks}${excludes}
   ) SELECT track_id${depth}, MIN(begin_ns) AS begin_ns, MAX(end_ns) AS end_ns, COUNT(*) AS count,
     SUBSTR(MAX(PRINTF('%020lld%020lld%s', end_ns - begin_ns, 9223372036854775807 - id, name)), 41) AS name,
     MAX(end_ns - begin_ns) AS representative_duration,

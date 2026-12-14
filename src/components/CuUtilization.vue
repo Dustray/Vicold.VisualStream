@@ -46,14 +46,12 @@ function refresh(): void {
   loading.value = !!store.displayedSources.length
   if (!store.displayedSources.length) return
   const period = { ...range.value }
-  // 统计口径与显示一致：隐藏 wait / gap 时不纳入利用率统计（SQL 按名称前缀排除）。
-  const excludes = store.statisticsExcludes
-  const queries = store.displayedSources.map(source => ({ source, key: `${source.source.metadata.id}:${source.offset}:${period.start}:${period.end}:${excludes.join(',')}` }))
+  const queries = store.displayedSources.map(source => ({ source, key: `${source.source.metadata.id}:${source.offset}:${period.start}:${period.end}` }))
   query.schedule(async () => {
     const values = await Promise.all(queries.map(async ({ source, key }) => {
       const cached = cache.get(key)
       if (cached) return cached
-      const result = await source.cuStatistics(period, excludes)
+      const result = await source.cuStatistics(period)
       cache.set(key, result)
       if (cache.size > 16) cache.delete(cache.keys().next().value!)
       return result
@@ -63,7 +61,7 @@ function refresh(): void {
 }
 
 watch(() => store.selection, value => { scope.value = value ? 'selection' : 'full' })
-watch([() => store.displayedSources, range, () => store.statisticsExcludes], refresh, { immediate: true })
+watch([() => store.displayedSources, range], refresh, { immediate: true })
 onBeforeUnmount(() => query.cancel())
 </script>
 

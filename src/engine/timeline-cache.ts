@@ -1,4 +1,4 @@
-import type { ReplayDataSource, ReplayDensity, ReplayEvent, TimeRange } from '../core/types'
+import type { NameExcludes, ReplayDataSource, ReplayDensity, ReplayEvent, TimeRange } from '../core/types'
 
 export interface TimelineRequest {
   source: ReplayDataSource
@@ -6,6 +6,8 @@ export interface TimelineRequest {
   trackIds: number[]
   density: boolean
   resolution: number
+  /** wait / gap 隐藏时下推到 density SQL，保证聚合代表与显示口径一致。 */
+  excludes?: NameExcludes
 }
 interface TimelineData { events: ReplayEvent[]; bins: ReplayDensity[]; dense: boolean }
 export interface TimelineSegment { range: TimeRange; data: TimelineData }
@@ -15,7 +17,9 @@ interface TimelineEntry {
   offset: bigint
   range: TimeRange
   resolution: number
+  bucketWidth: bigint
   requestedDensity: boolean
+  excludes?: NameExcludes
   tracks: Map<number, TimelineTrackData>
   weight: number
 }
@@ -23,15 +27,21 @@ interface TimelineEntry {
 export class TimelineCache {
   private entries: TimelineEntry[] = []
   private generation = 0
-  private views = new WeakMap<ReplayDataSource, Map<number, { offset: bigint; fallback?: TimelineTrackData; data: TimelineTrackData }>>()
+  private views = new WeakMap<ReplayDataSource, Map<number, { offset: bigint; excludes?: NameExcludes; fallback?: TimelineTrackData; data: TimelineTrackData }>>()
   private pending: { request: TimelineRequest; offset: bigint; generation: number; promise: Promise<void> }[] = []
 
-  clear(): void { this.generation++; this.entries = []; this.views = new WeakMap() }
+  clear(): void { this.retain([]) }
 
   retain(sources: ReplayDataSource[]): void {
     this.generation++
+    this.pending = []
     this.views = new WeakMap()
     this.entries = this.entries.filter(entry => sources.includes(entry.source) && entry.offset === entry.source.offset)
+  }
+
+  private excludesMatch(left?: NameExcludes, right?: NameExcludes): boolean {
+    if (!right?.length) return !left?.length
+    return left?.length === right.length && right.every(prefix => left.includes(prefix))
   }
 
   private coversTrack(request: TimelineRequest, trackId: number): boolean {
@@ -39,6 +49,7 @@ export class TimelineCache {
     for (let index = this.entries.length - 1; index >= 0; index--) {
       const entry = this.entries[index]!
       if (entry.source !== request.source || entry.offset !== request.source.offset) continue
+      if (!this.excludesMatch(entry.excludes, request.excludes)) continue
       const track = entry.tracks.get(trackId)
       if (!track) continue
       if (track.dense && (entry.requestedDensity !== request.density || entry.resolution > request.resolution * 1.5)) continue
@@ -61,9 +72,9 @@ export class TimelineCache {
     let views = this.views.get(request.source)
     if (!views) { views = new Map(); this.views.set(request.source, views) }
     let view = views.get(trackId)
-    if (!view || view.offset !== request.source.offset || view.fallback !== fallback) {
-      const entries = this.entries.filter(entry => entry.source === request.source && entry.offset === request.source.offset && entry.tracks.has(trackId))
-        .reverse().sort((left, right) => Number(left.tracks.get(trackId)!.dense) - Number(right.tracks.get(trackId)!.dense) || left.resolution - right.resolution)
+    if (!view || view.offset !== request.source.offset || view.fallback !== fallback || !this.excludesMatch(view.excludes, request.excludes)) {
+      const entries = this.entries.filter(entry => entry.source === request.source && entry.offset === request.source.offset && entry.tracks.has(trackId) && this.excludesMatch(entry.excludes, request.excludes))
+        .reverse().sort((left, right) => Number(left.bucketWidth - right.bucketWidth) || left.resolution - right.resolution)
       const layers = entries.map(entry => ({ range: entry.range, data: entry.tracks.get(trackId)! }))
       if (fallback) layers.push({ range: request.source.range, data: fallback })
       const boundaries = [...new Set(layers.flatMap(layer => [layer.range.start, layer.range.end]))].sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
@@ -77,7 +88,7 @@ export class TimelineCache {
         if (previous?.data === layer.data && previous.range.end === start) previous.range.end = end
         else segments.push({ range: { start, end }, data: layer.data })
       }
-      view = { offset: request.source.offset, fallback, data: { events: [], bins: [], dense: segments.some(segment => segment.data.dense), segments } }
+      view = { offset: request.source.offset, excludes: request.excludes?.slice(), fallback, data: { events: [], bins: [], dense: segments.some(segment => segment.data.dense), segments } }
       views.set(trackId, view)
     }
     const segments = view.data.segments!
@@ -91,6 +102,7 @@ export class TimelineCache {
     const pending = this.pending.find(item => item.generation === this.generation
       && item.request.source === request.source && item.offset === request.source.offset
       && item.request.density === request.density && item.request.resolution <= request.resolution * 1.5
+      && this.excludesMatch(item.request.excludes, request.excludes)
       && item.request.range.start <= request.range.start && item.request.range.end >= request.range.end
       && request.trackIds.every(trackId => item.request.trackIds.includes(trackId)))
     if (pending) {
@@ -98,7 +110,7 @@ export class TimelineCache {
       if (pending.generation === this.generation && pending.offset === request.source.offset && !this.covers(request)) await this.load(request)
       return
     }
-    const missing = { ...request, range: { ...request.range }, trackIds: request.trackIds.filter(trackId => !this.coversTrack(request, trackId)) }
+    const missing = { ...request, range: { ...request.range }, excludes: request.excludes?.slice(), trackIds: request.trackIds.filter(trackId => !this.coversTrack(request, trackId)) }
     const operation = { request: missing, offset: request.source.offset, generation: this.generation, promise: this.fetch(missing) }
     this.pending.push(operation)
     try { await operation.promise }
@@ -108,27 +120,33 @@ export class TimelineCache {
   private async fetch(request: TimelineRequest): Promise<void> {
     const generation = this.generation
     const offset = request.source.offset
-    const range = { ...request.range }
-    const buckets = Math.min(4096, Math.max(100, Math.ceil(Number(range.end - range.start) / Math.max(1, request.resolution) / 3)))
-    const query = { ...range, trackIds: request.trackIds }
+    let range = request.range
     let events: ReplayEvent[] = []
     let bins: ReplayDensity[] = []
+    let bucketWidth = 0n
     let dense = request.density
-    if (dense) bins = await request.source.density({ ...query, buckets })
-    else {
-      const page = await request.source.events({ ...query, limit: 50000 })
-      if (page.truncated) { bins = await request.source.density({ ...query, buckets }); dense = true }
-      else events = page.events
+    if (!dense) {
+      const page = await request.source.events({ ...range, trackIds: request.trackIds, limit: 50000 })
+      if (generation !== this.generation || offset !== request.source.offset) return
+      dense = page.truncated
+      if (!dense) events = page.events
     }
-    if (generation !== this.generation || offset !== request.source.offset) return
+    if (dense) {
+      // 按绝对时间向外对齐，平移和预取时共用同一网格。为跨桶的边界预留一桶。
+      bucketWidth = BigInt(2 ** Math.floor(Math.log2(Math.max(1, request.resolution * 3))))
+      while (range.end - range.start > bucketWidth * 4095n) bucketWidth *= 2n
+      const start = range.start & -bucketWidth
+      const end = (range.end + bucketWidth - 1n) & -bucketWidth
+      const buckets = Number((end - start) / bucketWidth)
+      bins = await request.source.density({ start, end, trackIds: request.trackIds, buckets, excludes: request.excludes })
+      if (generation !== this.generation || offset !== request.source.offset) return
+      // 原始事件截断时仅原查询范围可视为已尝试加载明细。
+      if (request.density) range = { start, end }
+    }
     const tracks = new Map(request.trackIds.map(trackId => [trackId, { events: [], bins: [], dense } as TimelineTrackData]))
-    events.sort((left, right) => {
-      const difference = (right.end - right.start) - (left.end - left.start)
-      return difference < 0n ? -1 : difference > 0n ? 1 : 0
-    })
     for (const event of events) tracks.get(event.trackId)?.events.push(event)
     for (const bin of bins) tracks.get(bin.trackId)?.bins.push(bin)
-    this.entries.push({ source: request.source, offset, range, tracks, requestedDensity: request.density, resolution: request.resolution, weight: events.length + bins.length + tracks.size })
+    this.entries.push({ source: request.source, offset, range, tracks, bucketWidth, requestedDensity: request.density, resolution: request.resolution, excludes: request.excludes, weight: events.length + bins.length + tracks.size })
     for (const trackId of tracks.keys()) this.views.get(request.source)?.delete(trackId)
     let weight = this.entries.reduce((total, entry) => total + entry.weight, 0)
     while (this.entries.length > 1 && (this.entries.length > 12 || weight > 150000)) {

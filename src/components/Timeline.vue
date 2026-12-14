@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronsDownUp, ChevronsUpDown, Crosshair, Expand, Focus, LoaderCircle, Minus, Plus } from 'lucide-vue-next'
-import { duration, formatTime, isGapEvent, isWaitEvent } from '../core/time'
+import { duration, formatTime } from '../core/time'
 import { operatorColor as eventColor, operatorOpacity, resolvedTheme, themeColor } from '../core/theme'
 import type { ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
 import { useReplayStore } from '../stores/replay'
@@ -45,21 +45,13 @@ let height = 280
 let observer: ResizeObserver | null = null
 let drawFrame = 0
 let backgroundDirty = true
-let paintedViewport: TimeRange | null = null
-let paintedScrollTop = -1
-let dataViewport: TimeRange | null = null
-let dataScrollTop = -1
-let overlayFrame = 0
 let overviewBase: HTMLCanvasElement | null = null
 let overviewKey: unknown[] = []
 let prefetchTimer: ReturnType<typeof setTimeout> | null = null
-let queryFrame = 0
 let queryRunning = false
 let queryRequested = false
 let disposed = false
 let queryVersion = 0
-let data = new Map<string, TimelineTrackData>()
-const hiddenSpan = (span: { item: { name?: string } }): boolean => (store.hideWaitEvents && isWaitEvent(span.item.name ?? '')) || (store.hideGapEvents && isGapEvent(span.item.name ?? ''))
 const verticalMotion = new ScrollMotion(
   () => scroller.value?.scrollTop ?? 0,
   () => scroller.value ? scroller.value.scrollHeight - scroller.value.clientHeight : 0,
@@ -86,16 +78,16 @@ const cache = store.timelineCache
 const densityCache = new TimelineDensityCache()
 const geometryCache = new TimelineGeometryCache(name => `${eventColor(name)}${operatorOpacity()}`, name => store.supportsCu ? name.replace('TASK_', '') : name)
 const overviewTracks = computed(() => {
-  const tracks = new Map<string, ReplayDensity[]>()
+  const tracks = new Map<string, TimelineTrackData>()
   for (const bin of store.overview) {
     const key = `${bin.sourceId}:${bin.trackId}`
-    const bins = tracks.get(key) ?? []
-    bins.push(bin)
-    tracks.set(key, bins)
+    const track = tracks.get(key)
+    if (track) track.bins.push(bin)
+    else tracks.set(key, { events: [], bins: [bin], dense: true })
   }
-  return new Map([...tracks].map(([key, bins]) => [key, { events: [], bins, dense: true } as TimelineTrackData]))
+  return tracks
 })
-let hits: { event?: ReplayEvent; bin?: ReplayDensity; left: number; right: number; top: number; bottom: number }[] = []
+const hits: { event?: ReplayEvent; bin?: ReplayDensity; left: number; right: number; top: number; bottom: number }[] = []
 let gesture: { kind: 'pan' | 'scrub' | 'select'; x: number; y: number; origin: bigint; viewport: TimeRange; event: ReplayEvent | null; resume: boolean; moved: boolean } | null = null
 let overviewGesture: { kind: 'left' | 'right' | 'move'; x: number; range: TimeRange } | null = null
 
@@ -117,14 +109,13 @@ function rememberPointer(horizontal: number): void { store.setZoomPointer(horizo
 function pointerLeave(): void { tooltip.value = null; store.setZoomPointer(null) }
 function firstVisibleRow(padding = 0): number { return Math.max(0, layout.value.indexAt(scrollTop.value) - 1 - padding) }
 function visibleRows(padding = 0): TimelineRow[] { return store.rows.slice(firstVisibleRow(padding), Math.min(store.rows.length, layout.value.indexAt(scrollTop.value + height - ruler) + 3 + padding)) }
-function scheduleBackground(): void { backgroundDirty = true; if (!drawFrame) drawFrame = requestAnimationFrame(draw); scheduleOverlay() }
-function scheduleOverlay(): void { if (!overlayFrame) overlayFrame = requestAnimationFrame(drawOverlay) }
+function scheduleBackground(): void { backgroundDirty = true; scheduleOverlay() }
+function scheduleOverlay(): void { if (!drawFrame) drawFrame = requestAnimationFrame(draw) }
 function invalidate(): void {
   if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = null }
-  updateData()
-  scheduleBackground()
+  tooltip.value = null
   queryRequested = true
-  if (!queryFrame) queryFrame = requestAnimationFrame(() => { queryFrame = 0; void query() })
+  scheduleBackground()
 }
 
 function requests(timePadding = 0n, rowPadding = 0, viewport = store.viewport): TimelineRequest[] {
@@ -134,26 +125,26 @@ function requests(timePadding = 0n, rowPadding = 0, viewport = store.viewport): 
   return store.displayedSources.map(source => ({ source, range, resolution, density: resolution > 18000, trackIds: [...new Set(visible.filter(row => row.sourceId === source.source.metadata.id).flatMap(row => row.trackIds))] })).filter(request => request.trackIds.length)
 }
 
-function updateData(): void {
+function visibleData(): Map<string, TimelineTrackData> {
   const next = new Map<string, TimelineTrackData>()
+  const overview = overviewTracks.value
   let anyDensity = false
   let missing = false
   for (const request of requests()) {
     missing ||= !cache.covers(request)
     for (const trackId of request.trackIds) {
       const key = `${request.source.source.metadata.id}:${trackId}`
-      const track = cache.read(request, trackId, overviewTracks.value.get(key)) ?? { events: [], bins: [], dense: true }
+      const track = cache.read(request, trackId, overview.get(key))
+      if (!track) { anyDensity = true; continue }
       next.set(key, track)
       anyDensity ||= track.segments
         ? track.segments.some(segment => segment.data.dense && segment.range.start < request.range.end && segment.range.end > request.range.start)
         : track.dense
     }
   }
-  data = next
-  dataViewport = store.viewport
-  dataScrollTop = scrollTop.value
   dense.value = anyDensity
   querying.value = missing && !store.loading
+  return next
 }
 
 function prefetch(): void {
@@ -168,22 +159,23 @@ async function query(buffered = false): Promise<void> {
   if (queryRunning || disposed) return
   queryRequested = false
   if (store.loading) return
-  const rowCount = Math.max(1, visibleRows().length)
   const destination = store.zoomDestination()
   const viewport = !buffered && destination && duration(destination) < duration(store.viewport) ? destination : store.viewport
-  const pending = (buffered ? requests(duration(viewport) / 2n, Math.ceil(rowCount / 2), viewport) : requests(duration(viewport) / 8n, 0, viewport)).filter(request => !cache.covers(request))
+  const timePadding = duration(viewport) / (buffered ? 2n : 8n)
+  const pending = requests(timePadding, buffered ? Math.ceil(visibleRows().length / 2) : 0, viewport).filter(request => !cache.covers(request))
   if (!pending.length) {
-    updateData(); scheduleBackground()
     if (!buffered) prefetch()
     return
   }
+  // 密度缺页时一起取相邻行，避免快速滚动抢在空闲预取之前。明细查询仍优先当前行，防止超限。
+  const batch = !buffered && pending[0]!.density ? requests(timePadding, Math.ceil(visibleRows().length / 2), viewport) : pending
   const version = queryVersion
   let succeeded = false
   queryRunning = true
   try {
-    await Promise.all(pending.map(async request => {
+    await Promise.all(batch.map(async request => {
       await cache.load(request)
-      if (version === queryVersion && !disposed) { updateData(); scheduleBackground() }
+      if (version === queryVersion && !disposed && (!buffered || querying.value)) scheduleBackground()
     }))
     succeeded = true
   } catch (error) { if (version === queryVersion && !disposed) { querying.value = false; store.notify(error instanceof Error ? error.message : String(error), 'error') } }
@@ -199,28 +191,23 @@ async function query(buffered = false): Promise<void> {
 function draw(): void {
   drawFrame = 0
   if (!background.value || !viewportElement.value) return
-  const viewport = store.viewport
-  const scrollPosition = scrollTop.value
-  if (store.zooming || store.panningViewport || panning.value || verticalMotion.active || overviewGesture) drawFrame = requestAnimationFrame(draw)
-  if (!backgroundDirty && paintedViewport === viewport && paintedScrollTop === scrollPosition) return
-  if (dataViewport !== viewport || dataScrollTop !== scrollPosition) updateData()
+  if (!backgroundDirty) { drawOverlay(); return }
   backgroundDirty = false
-  paintedViewport = viewport
-  paintedScrollTop = scrollPosition
-  width = viewportElement.value.clientWidth
-  height = viewportElement.value.clientHeight
+  const viewport = store.viewport
+  const data = visibleData()
+  if (queryRequested) void query()
   const canvas = context(background.value, width, height)
   canvas.fillStyle = themeColor('canvas-background', '#0e131c')
   canvas.fillRect(0, 0, width, height)
   canvas.fillStyle = themeColor('canvas-panel', '#121925')
   canvas.fillRect(0, 0, gutter, height)
-  canvas.fillStyle = themeColor('canvas-panel', '#121925')
   canvas.fillRect(0, 0, width, ruler)
   canvas.font = '11px "Segoe UI", sans-serif'
   canvas.textBaseline = 'middle'
   const ideal = Number(duration(store.viewport)) / Math.max(2, plotWidth() / 130)
   const power = 10 ** Math.floor(Math.log10(Math.max(1, ideal)))
-  const step = BigInt(Math.max(1, Math.ceil(ideal / power / (ideal / power <= 2 ? 1 : ideal / power <= 5 ? 2.5 : 5)) * (ideal / power <= 2 ? 1 : ideal / power <= 5 ? 2.5 : 5) * power))
+  const unit = ideal <= 2 * power ? 1 : ideal <= 5 * power ? 2.5 : 5
+  const step = BigInt(Math.max(1, Math.ceil(Math.ceil(ideal / power / unit) * unit * power)))
   let tick = store.viewport.start / step * step
   if (tick < store.viewport.start) tick += step
   canvas.save()
@@ -234,11 +221,14 @@ function draw(): void {
   }
   canvas.restore()
   if (store.supportsCu) { canvas.fillStyle = themeColor('canvas-muted', '#77869e'); canvas.fillText('资源 / 原始轨道', 15, 15) }
-  hits = []
+  hits.length = 0
   const visible = visibleRows()
   geometryCache.retain(visible.map(row => row.id))
+  // 按可见行数分配密度桶预算，长区间和被裁剪的片段单独保留。
+  const rowBudget = Math.max(80, Math.round(24000 / Math.max(1, visible.length)))
   const firstRow = firstVisibleRow()
-  const scale = plotWidth() / Number(duration(viewport))
+  const resolution = Number(duration(viewport)) / plotWidth()
+  const scale = 1 / resolution
   const selectedCu = store.selectedCuId
   const selectedEvent = store.selectedEvent
   const selectedOpacity = operatorOpacity(true)
@@ -274,32 +264,35 @@ function draw(): void {
       const geometry = geometryCache.read(row.id, tracks, viewport.start, row.eventDepth)
       const start = Number(viewport.start - geometry.origin)
       const end = Number(viewport.end - geometry.origin)
-      const bins = densityCache.read(geometry, 1 / scale, { start, end })
+      const range = { start, end }
+      const events = densityCache.readEvents(geometry, resolution, range, selectedEvent)
+      const bins = densityCache.read(geometry, resolution, range, rowBudget)
       let eventIndex = 0
       let binIndex = 0
-      while (eventIndex < geometry.events.length || binIndex < bins.length) {
-        const eventSpan = geometry.events[eventIndex]
+      while (eventIndex < events.length || binIndex < bins.length) {
+        const eventSpan = events[eventIndex]
         const binSpan = bins[binIndex]
-        const span = eventSpan && (!binSpan || eventSpan.end - eventSpan.start >= binSpan.end - binSpan.start) ? geometry.events[eventIndex++]! : bins[binIndex++]!
+        const span = eventSpan && (!binSpan || eventSpan.end - eventSpan.start >= binSpan.end - binSpan.start) ? events[eventIndex++]! : bins[binIndex++]!
         if (span.start >= end || span.end <= start) continue
-        // wait / gap 一键隐藏：被隐藏的语义事件不绘制、不参与命中检测（原始数据与缓存保持完整）。
-        if (hiddenSpan(span)) continue
         const left = Math.max(gutter, gutter + (span.start - start) * scale)
         const right = Math.min(width - 13, gutter + (span.end - start) * scale)
-        if (right < gutter || left > width) continue
+        if (right <= left) continue
         if ('count' in span.item) {
           canvas.fillStyle = selected ? `${span.paint.slice(0, 7)}${selectedOpacity}` : span.paint
-          canvas.fillRect(left, top + inset, Math.max(2, right - left - 0.5), rowHeight - inset * 2)
+          const barWidth = Math.min(right - left, Math.max(2, right - left - 0.5))
+          canvas.fillRect(left, top + inset, barWidth, rowHeight - inset * 2)
           if (span.label) drawLabel(canvas, span.label, left, right - 0.5, centerY, ink)
-          hits.push({ bin: span.item, left, right: Math.max(left + 2, right), top: top + (compact ? 0 : 4), bottom: top + rowHeight - (compact ? 0 : 3) })
+          hits.push({ bin: span.item, left, right: left + barWidth, top: top + inset, bottom: top + rowHeight - inset })
         } else {
           const event = span.item
           const chosen = event.id === selectedEvent?.id && event.sourceId === selectedEvent.sourceId
           canvas.fillStyle = chosen ? `${span.paint.slice(0, 7)}${selectedOpacity}` : span.paint
-          canvas.beginPath(); canvas.roundRect(left, top + inset, Math.max(1, right - left - 1), rowHeight - inset * 2, compact ? 0 : 2); canvas.fill()
+          const barWidth = Math.max(1, right - left - 1)
+          if (!chosen && (compact || barWidth === 1)) canvas.fillRect(left, top + inset, barWidth, rowHeight - inset * 2)
+          else { canvas.beginPath(); canvas.roundRect(left, top + inset, barWidth, rowHeight - inset * 2, compact ? 0 : 2); canvas.fill() }
           if (chosen) { canvas.strokeStyle = highlight; canvas.stroke() }
           drawLabel(canvas, span.label, left, right - 1, centerY, ink)
-          hits.push({ event, left, right: Math.max(left + 2, right), top: top + (compact ? 0 : 4), bottom: top + rowHeight - (compact ? 0 : 3) })
+          hits.push({ event, left, right: left + barWidth, top: top + inset, bottom: top + rowHeight - inset })
         }
       }
       canvas.restore()
@@ -308,12 +301,10 @@ function draw(): void {
   }
   canvas.strokeStyle = themeColor('border-strong', '#303b50'); canvas.beginPath(); canvas.moveTo(gutter - 0.5, 0); canvas.lineTo(gutter - 0.5, height); canvas.stroke()
   canvas.strokeStyle = themeColor('border', '#2a3446'); canvas.beginPath(); canvas.moveTo(0, ruler - 0.5); canvas.lineTo(width, ruler - 0.5); canvas.stroke()
-  if (overlayFrame) cancelAnimationFrame(overlayFrame)
   drawOverlay()
 }
 
 function drawOverlay(): void {
-  overlayFrame = 0
   if (!overlay.value) return
   const canvas = context(overlay.value, width, height)
   canvas.save(); canvas.beginPath(); canvas.rect(gutter, 0, plotWidth(), height); canvas.clip()
@@ -382,6 +373,10 @@ function drawOverview(): void {
   canvas.fillStyle = themeColor('accent', '#c0d3ff'); canvas.fillRect(playhead, 3, 1, 27)
 }
 
+function hitAt(x: number, y: number) {
+  if (x < gutter || x >= width - 13 || y < ruler || y >= height) return
+  return hits.findLast(hit => x >= hit.left && x < hit.right && y >= hit.top && y < hit.bottom)
+}
 function pointerDown(event: PointerEvent): void {
   if (!store.displayedSources.length || ![0, 1, 2].includes(event.button)) return
   stopMotion()
@@ -390,12 +385,13 @@ function pointerDown(event: PointerEvent): void {
   rememberPointer(point.x)
   const pan = event.button === 1 || event.button === 2 || store.spaceHeld
   if (point.x < gutter && !pan) {
+    if (point.y < ruler || point.y - ruler + scrollTop.value >= layout.value.totalHeight) return
     const row = store.rows[layout.value.indexAt(point.y - ruler + scrollTop.value)]
     if (row?.kind === 'group') { store.toggleGroup(row.id); if (row.cuId) store.selectCu(row.cuId, true) }
     else if (row?.hasChildren) store.toggleTrack(row.id)
     return
   }
-  const hit = [...hits].reverse().find(hit => point.x >= hit.left && point.x <= hit.right && point.y >= hit.top && point.y <= hit.bottom)
+  const hit = hitAt(point.x, point.y)
   if (store.spaceHeld) store.spaceUsed = true
   gesture = { kind: pan ? 'pan' : point.y <= ruler ? 'scrub' : 'select', x: point.x, y: point.y, origin: toTime(point.x), viewport: { ...store.viewport }, event: hit?.event ?? null, resume: store.playing, moved: false }
   panning.value = pan
@@ -420,7 +416,7 @@ function pointerMove(event: PointerEvent): void {
     }
     return
   }
-  const hit = [...hits].reverse().find(hit => point.x >= hit.left && point.x <= hit.right && point.y >= hit.top && point.y <= hit.bottom)
+  const hit = hitAt(point.x, point.y)
   tooltip.value = hit ? { left: Math.max(gutter, Math.min(point.x + 14, width - 285)), top: Math.max(ruler + 5, Math.min(point.y + 15, height - 64)), label: hit.event?.name ?? `聚合区间 · ${hit.bin!.count} 条记录`, description: hit.event ? `${formatTime(hit.event.start)} → ${formatTime(hit.event.end)} · ${formatTime(hit.event.end - hit.event.start)}` : `代表算子：${hit.bin!.name ?? '未知'} · 放大查看独立任务` } : null
 }
 function pointerUp(event: PointerEvent): void {
@@ -429,7 +425,7 @@ function pointerUp(event: PointerEvent): void {
   gesture = null
   panning.value = false
   if (overlay.value?.hasPointerCapture(event.pointerId)) overlay.value.releasePointerCapture(event.pointerId)
-  if (previous.kind === 'select' && !previous.moved) {
+  if (event.type !== 'pointercancel' && previous.kind === 'select' && !previous.moved) {
     if (previous.event) void store.selectEvent(previous.event)
     store.seek(previous.origin)
   }
@@ -439,7 +435,8 @@ function doubleClick(event: MouseEvent): void {
   const bounds = overlay.value!.getBoundingClientRect()
   const horizontal = event.clientX - bounds.left
   const vertical = event.clientY - bounds.top
-  const hit = [...hits].reverse().find(hit => horizontal >= hit.left && horizontal <= hit.right && vertical >= hit.top && vertical <= hit.bottom)
+  if (horizontal < gutter || horizontal >= width - 13) return
+  const hit = hitAt(horizontal, vertical)
   if (hit?.event) { void store.selectEvent(hit.event); const margin = (hit.event.end - hit.event.start) / 5n || 100n; store.setViewport({ start: hit.event.start - margin, end: hit.event.end + margin }) }
   else store.zoom(0.25, toTime(horizontal))
 }
@@ -458,7 +455,13 @@ function wheel(event: WheelEvent): void {
     if (!event.shiftKey) verticalMotion.move(event.deltaY * unit)
   }
 }
-function scroll(): void { scrollTop.value = scroller.value?.scrollTop ?? 0; store.ui.timelineScrollTop = scrollTop.value; invalidate() }
+function scroll(): void {
+  const top = scroller.value?.scrollTop ?? 0
+  if (top === scrollTop.value) return
+  scrollTop.value = top
+  store.ui.timelineScrollTop = top
+  invalidate()
+}
 function overviewDown(event: PointerEvent): void {
   if (!store.displayedSources.length) return
   stopMotion()
@@ -467,16 +470,24 @@ function overviewDown(event: PointerEvent): void {
   const bounds = overviewCanvas.value!.getBoundingClientRect()
   const horizontal = event.clientX - bounds.left
   if (horizontal < gutter) return
-  const chartWidth = overviewCanvas.value!.clientWidth - gutter - 13
+  const chartWidth = Math.max(1, overviewCanvas.value!.clientWidth - gutter - 13)
   const left = gutter + Number(store.viewport.start - store.bounds.start) / Number(duration(store.bounds)) * chartWidth
   const right = gutter + Number(store.viewport.end - store.bounds.start) / Number(duration(store.bounds)) * chartWidth
-  overviewGesture = { kind: Math.abs(horizontal - left) < 8 ? 'left' : Math.abs(horizontal - right) < 8 ? 'right' : 'move', x: horizontal, range: { ...store.viewport } }
-  if (horizontal < left || horizontal > right) { const center = store.bounds.start + BigInt(Math.round((horizontal - gutter) / chartWidth * Number(duration(store.bounds)))); const half = duration(store.viewport) / 2n; store.setViewport({ start: center - half, end: center + half }); overviewGesture.range = { ...store.viewport } }
+  const toLeft = Math.abs(horizontal - left)
+  const toRight = Math.abs(horizontal - right)
+  const kind = Math.min(toLeft, toRight) >= 8 ? 'move' : toLeft <= toRight ? 'left' : 'right'
+  if (kind === 'move' && (horizontal < left || horizontal > right)) {
+    const center = store.bounds.start + BigInt(Math.round((horizontal - gutter) / chartWidth * Number(duration(store.bounds))))
+    const span = duration(store.viewport)
+    const start = center - span / 2n
+    store.setViewport({ start, end: start + span })
+  }
+  overviewGesture = { kind, x: horizontal, range: { ...store.viewport } }
   overviewCanvas.value?.setPointerCapture(event.pointerId)
 }
 function overviewMove(event: PointerEvent): void {
   const bounds = overviewCanvas.value!.getBoundingClientRect()
-  const chartWidth = overviewCanvas.value!.clientWidth - gutter - 13
+  const chartWidth = Math.max(1, overviewCanvas.value!.clientWidth - gutter - 13)
   if (!overviewGesture) {
     const horizontal = event.clientX - bounds.left
     const index = Math.floor((horizontal - gutter) / chartWidth * store.overviewActivity.length)
@@ -485,14 +496,18 @@ function overviewMove(event: PointerEvent): void {
   }
   const delta = BigInt(Math.round((event.clientX - bounds.left - overviewGesture.x) / chartWidth * Number(duration(store.bounds))))
   const range = overviewGesture.range
-  if (overviewGesture.kind === 'left') store.setViewport({ start: range.start + delta < range.end - 100n ? range.start + delta : range.end - 100n, end: range.end })
-  else if (overviewGesture.kind === 'right') store.setViewport({ start: range.start, end: range.end + delta > range.start + 100n ? range.end + delta : range.start + 100n })
-  else store.setViewport({ start: range.start + delta, end: range.end + delta })
+  if (overviewGesture.kind === 'left') {
+    const start = range.start + delta < store.bounds.start ? store.bounds.start : range.start + delta
+    store.setViewport({ start: start < range.end - 100n ? start : range.end - 100n, end: range.end })
+  } else if (overviewGesture.kind === 'right') {
+    const end = range.end + delta > store.bounds.end ? store.bounds.end : range.end + delta
+    store.setViewport({ start: range.start, end: end > range.start + 100n ? end : range.start + 100n })
+  } else store.setViewport({ start: range.start + delta, end: range.end + delta })
 }
 function overviewUp(event: PointerEvent): void { overviewGesture = null; if (overviewCanvas.value?.hasPointerCapture(event.pointerId)) overviewCanvas.value.releasePointerCapture(event.pointerId) }
 
-watch(() => [store.viewport, store.rows, store.loading], invalidate)
-watch(() => [store.hideWaitEvents, store.hideGapEvents], () => { updateData(); scheduleBackground() })
+watch(() => store.viewport, invalidate, { flush: 'sync' })
+watch(() => [store.rows, store.loading], invalidate)
 watch(() => store.displayedSources, () => { stopMotion(); queryVersion++; geometryCache.clear(); invalidate() })
 watch(() => [store.currentTime, store.selection, store.bookmarks], scheduleOverlay, { deep: false })
 watch(() => [store.selectedEvent, store.selectedCuId], scheduleBackground)
@@ -508,7 +523,7 @@ watch(() => store.timelineFocus, target => {
 }, { flush: 'post' })
 watch(() => store.computeModelId, () => { verticalMotion.cancel(); if (scroller.value) scroller.value.scrollTop = 0; scroll() }, { flush: 'post' })
 watch(resolvedTheme, () => { labelWidths.clear(); geometryCache.clear(); scheduleBackground() })
-watch(() => [store.overview, store.overviewMetric, store.overviewActivity], () => { overviewHover.value = null; updateData(); scheduleBackground() })
+watch(() => [store.overview, store.overviewMetric, store.overviewActivity], () => { overviewHover.value = null; scheduleBackground() })
 watch(() => store.selectedCuId, id => {
   if (!id || !scroller.value) return
   verticalMotion.cancel()
@@ -518,16 +533,36 @@ watch(() => store.selectedCuId, id => {
 })
 onMounted(() => {
   if (scroller.value) scroller.value.scrollTop = store.ui.timelineScrollTop
-  observer = new ResizeObserver(() => { width = viewportElement.value?.clientWidth ?? width; height = viewportElement.value?.clientHeight ?? height; invalidate() })
+  observer = new ResizeObserver(() => {
+    if (!viewportElement.value || disposed) return
+    width = viewportElement.value.clientWidth
+    height = viewportElement.value.clientHeight
+    invalidate()
+  })
   if (viewportElement.value) observer.observe(viewportElement.value)
-  invalidate()
 })
-onBeforeUnmount(() => { disposed = true; stopMotion(); store.stopZoom(); store.setZoomPointer(null); observer?.disconnect(); queryVersion++; geometryCache.clear(); if (prefetchTimer) clearTimeout(prefetchTimer); if (queryFrame) cancelAnimationFrame(queryFrame); if (drawFrame) cancelAnimationFrame(drawFrame); if (overlayFrame) cancelAnimationFrame(overlayFrame) })
+onBeforeUnmount(() => {
+  disposed = true
+  stopMotion()
+  store.stopZoom()
+  store.setZoomPointer(null)
+  observer?.disconnect()
+  if (prefetchTimer) clearTimeout(prefetchTimer)
+  if (drawFrame) cancelAnimationFrame(drawFrame)
+  geometryCache.clear()
+  labelWidths.clear()
+  hits.length = 0
+  for (const canvas of [background.value, overlay.value, overviewCanvas.value, overviewBase]) {
+    if (canvas) canvas.width = 0
+  }
+  overviewBase = null
+  overviewKey = []
+})
 </script>
 
 <template>
   <section class="timeline" aria-label="推理重放时间轴">
-    <div class="timeline-heading"><div class="section-label"><span class="tiny-dot blue" />时间轴<span class="timeline-mode">{{ dense ? '密度聚合' : '原始区间' }}</span></div><div class="timeline-heading-actions"><span>{{ formatTime(store.viewport.end - store.viewport.start) }} 可视范围</span><button class="icon-button" aria-label="缩小时间轴" :disabled="!store.displayedSources.length" title="缩小 · S" @click="store.zoom(2)"><Minus :size="14" /></button><button class="icon-button" aria-label="放大时间轴" :disabled="!store.displayedSources.length" title="放大 · W" @click="store.zoom(0.5)"><Plus :size="14" /></button><span class="toolbar-divider" /><button class="icon-button" aria-label="适配全部时间" :disabled="!store.displayedSources.length" title="适配全部时间 · F" @click="store.fit()"><Expand :size="14" /></button><button class="icon-button" aria-label="缩放到选区" :disabled="!store.displayedSources.length || !store.selection" title="缩放到选区 · Z" @click="store.zoomSelection()"><Focus :size="14" /></button><button class="icon-button" :class="{ selected: store.following }" aria-label="跟随播放头" :disabled="!store.displayedSources.length" :aria-pressed="store.following" title="跟随播放头" @click="store.following = !store.following"><Crosshair :size="14" /></button></div></div>
+    <div class="timeline-heading"><div class="section-label"><span class="tiny-dot blue" />时间轴<span class="timeline-mode">{{ dense ? '密度聚合' : '原始区间' }}</span></div><div class="timeline-heading-actions"><select v-if="store.supportsCu && store.timelineRankOptions.length > 1" v-model="store.timelineRankFilter" class="timeline-rank-select" aria-label="按计算卡（rank）过滤时间轴轨道" title="只显示选中 rank 的 per-CU 与阶段轨道（跨文件合并）"><option :value="null">所有计算卡</option><option v-for="rank in store.timelineRankOptions" :key="rank" :value="rank">Rank {{ rank }}</option></select><span>{{ formatTime(store.viewport.end - store.viewport.start) }} 可视范围</span><button class="icon-button" aria-label="缩小时间轴" :disabled="!store.displayedSources.length" title="缩小 · S" @click="store.zoom(2)"><Minus :size="14" /></button><button class="icon-button" aria-label="放大时间轴" :disabled="!store.displayedSources.length" title="放大 · W" @click="store.zoom(0.5)"><Plus :size="14" /></button><span class="toolbar-divider" /><button class="icon-button" aria-label="适配全部时间" :disabled="!store.displayedSources.length" title="适配全部时间 · F" @click="store.fit()"><Expand :size="14" /></button><button class="icon-button" aria-label="缩放到选区" :disabled="!store.displayedSources.length || !store.selection" title="缩放到选区 · Z" @click="store.zoomSelection()"><Focus :size="14" /></button><button class="icon-button" :class="{ selected: store.following }" aria-label="跟随播放头" :disabled="!store.displayedSources.length" :aria-pressed="store.following" title="跟随播放头" @click="store.following = !store.following"><Crosshair :size="14" /></button></div></div>
     <div class="timeline-overview-strip">
       <canvas ref="overviewCanvas" class="timeline-overview" height="34" role="img" :aria-label="`${store.overviewMetric === 'density' ? '全局任务密度' : '全局任务利用率'}与可视窗口，可拖动边缘缩放`" :aria-busy="store.overviewActivityLoading" @pointerdown="overviewDown" @pointermove="overviewMove" @pointerup="overviewUp" @pointercancel="overviewUp" @pointerleave="overviewHover = null" />
       <div class="timeline-overview-controls">
@@ -550,7 +585,7 @@ onBeforeUnmount(() => { disposed = true; stopMotion(); store.stopZoom(); store.s
         </div>
       </div>
       <canvas ref="overlay" class="timeline-overlay" :class="{ panning }" :aria-busy="store.zooming || store.panningViewport" role="img" aria-label="轨道与任务时间轴。左键拖动框选，右键拖动平移，W 在鼠标处放大，S 在鼠标处缩小，A 向左平移，D 向右平移。点击事件定位到鼠标对应时间。" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp" @pointerleave="pointerLeave" @dblclick="doubleClick" @wheel.prevent="wheel" @contextmenu.prevent />
-      <div ref="scroller" class="timeline-vertical-scroller" @scroll="scroll" @wheel.prevent="wheel" @pointerdown="stopMotion"><div :style="{ height: `${layout.totalHeight + ruler}px` }" /></div>
+      <div ref="scroller" class="timeline-vertical-scroller" @scroll="scroll" @wheel.prevent="wheel" @pointerdown="stopMotion"><div :style="{ height: `${layout.totalHeight}px` }" /></div>
       <div v-if="querying" class="timeline-query-loading"><LoaderCircle :size="12" class="spin" />更新窗口</div>
       <div v-if="tooltip && !gesture" class="canvas-tooltip timeline-tooltip" :style="{ left: `${tooltip.left}px`, top: `${tooltip.top}px` }"><strong>{{ tooltip.label }}</strong><span>{{ tooltip.description }}</span></div>
       <div v-if="!store.displayedSources.length && !store.loading" class="timeline-empty"><Focus :size="27" /><span>{{ store.sources.length ? '在左侧勾选要显示的文件' : '导入 trace，开始探索推理过程' }}</span></div>

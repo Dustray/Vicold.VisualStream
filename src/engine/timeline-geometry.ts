@@ -15,6 +15,7 @@ export interface TimelineGeometry {
   origin: bigint
   events: TimelineSpan<ReplayEvent>[]
   bins: TimelineSpan<ReplayDensity>[]
+  boundaries?: number[]
 }
 
 export class TimelineGeometryCache {
@@ -35,11 +36,16 @@ export class TimelineGeometryCache {
     })
     const events: TimelineSpan<ReplayEvent>[] = []
     const bins: TimelineSpan<ReplayDensity>[] = []
+    const boundaries = new Set<number>()
     for (const track of tracks) {
       const segments = track.segments ?? [{ data: track, range: undefined }]
       const eventIds = new Set<number>()
       const densityEvents = new Map<number, ReplayDensity>()
       for (const { data, range } of segments) {
+        if (range && data.dense) {
+          boundaries.add(Number(range.start - origin))
+          boundaries.add(Number(range.end - origin))
+        }
         for (const event of data.events) {
           if (eventIds.has(event.id) || (eventDepth !== undefined && event.depth !== eventDepth) || (range && (event.start >= range.end || event.end <= range.start))) continue
           eventIds.add(event.id)
@@ -57,9 +63,10 @@ export class TimelineGeometryCache {
     }
     events.sort((left, right) => {
       const difference = (right.item.end - right.item.start) - (left.item.end - left.item.start)
-      return difference < 0n ? -1 : difference > 0n ? 1 : 0
+      return difference < 0n ? -1 : difference > 0n ? 1 : left.start - right.start || left.item.id - right.item.id
     })
-    const geometry = { origin, events, bins }
+    const geometry: TimelineGeometry = { origin, events, bins }
+    if (boundaries.size) geometry.boundaries = [...boundaries]
     this.rows.set(id, { tracks: [...tracks], eventDepth, geometry })
     return geometry
   }

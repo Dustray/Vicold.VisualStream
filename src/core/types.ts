@@ -35,7 +35,7 @@ export interface SourceMetadata extends TimeRange {
   engineVersion: string
 }
 export interface EventQuery extends TimeRange { trackIds?: number[]; limit?: number }
-export interface DensityQuery extends EventQuery { buckets: number; byDepth?: boolean }
+export interface DensityQuery extends EventQuery { buckets: number; byDepth?: boolean; excludes?: NameExcludes }
 export interface ParsedTraceSource {
   readonly metadata: SourceMetadata
   tracks(): Promise<RawTrack[]>
@@ -58,9 +58,10 @@ export interface TraceFileParser {
 }
 export interface GroupResource { id: string; index: number; cuId: string; trackIds: number[] }
 export interface CuResource { id: string; index: number; deviceId: string; groups: GroupResource[] }
-export interface DeviceResource { id: string; label: string; rank: number | null; inferred: boolean; cus: CuResource[] }
+export interface DeviceStageTrack { id: number; name: string }
+export interface DeviceResource { id: string; label: string; rank: number | null; inferred: boolean; cus: CuResource[]; stageTracks?: DeviceStageTrack[] }
 export interface ReplayEvent extends RawSpan { sourceId: string; cuId?: string; groupId?: string; deviceId?: string }
-export interface ReplayDensity extends DensityBin { sourceId: string; cuId?: string; groupId?: string }
+export interface ReplayDensity extends DensityBin { sourceId: string; cuId?: string; groupId?: string; deviceId?: string }
 export interface TimelineRow {
   id: string
   kind: 'source' | 'device' | 'group' | 'track'
