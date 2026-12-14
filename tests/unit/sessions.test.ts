@@ -313,6 +313,45 @@ describe('independent replay sessions', () => {
     expect(sessions.activeSession.store.sources).toHaveLength(0)
   })
 
+  it('unifies the timeline rank filter across files and keeps every matching rank', async () => {
+    const store = sessions.activeSession.store
+    const mono = (filename: string, fingerprint: string): ParsedTraceSource => {
+      const tracks: RawTrack[] = [
+        { id: -1, parentId: null, name: 'rank 0 (device stages)', virtual: true },
+        { id: 20, parentId: -1, name: 'decode steps' },
+        { id: -2, parentId: null, name: 'rank 0 per-CU occupancy', virtual: true },
+        { id: 10, parentId: -2, name: 'SE0.SH0.CU0 (80 blocks)' },
+        { id: -3, parentId: null, name: 'rank 1 (device stages)', virtual: true },
+        { id: 21, parentId: -3, name: 'decode steps', maxDepth: 2 },
+        { id: -4, parentId: null, name: 'rank 1 per-CU occupancy', virtual: true },
+        { id: 11, parentId: -4, name: 'SE0.SH0.CU0 (80 blocks)' },
+      ]
+      return {
+        metadata: { id: crypto.randomUUID(), filename, fingerprint, bytes: 10, parserId: 'perfetto', parserVersion: '1', start: 1000n, end: 4000n, eventCount: 2, trackCount: tracks.length, counterCount: 0, incompleteCount: 0, engineVersion: 'test' },
+        tracks: async () => tracks, events: async () => ({ events: [], truncated: false }), density: async () => [],
+        statistics: async () => ({ count: 0, sumDuration: 0n, unionDuration: 0n }), groupedStatistics: async () => [], activity: async () => [], search: async () => [], boundary: async () => null, args: async () => ({}), close: vi.fn(),
+      }
+    }
+    storage.open.mockReset().mockImplementation(async (file: File) => mono(file.name, file.name.includes('gpu1') ? 'b'.repeat(64) : 'a'.repeat(64)))
+    await store.importFiles([new File(['zero'], 'gpu0.trace'), new File(['one'], 'gpu1.trace')])
+    await store.setComputeModel('monokernel')
+    // 两份文件各含 rank 0/1，下拉只给一份去重后的选项。
+    expect(store.timelineRankOptions).toEqual([0, 1])
+    expect(store.rows.filter(row => row.kind === 'device')).toHaveLength(4)
+    store.timelineRankFilter = 1
+    await nextTick()
+    // 选择 rank 1 后，两个文件中 rank 1 的设备、stage 与 CU 行同时保留。
+    expect(store.rows.filter(row => row.kind === 'device').map(row => row.subtitle)).toEqual(['Rank 1', 'Rank 1'])
+    expect(store.rows.filter(row => row.subtitle === 'stage')).toHaveLength(2)
+    expect(store.rows.filter(row => row.kind === 'group')).toHaveLength(2)
+    const stage = store.rows.find(row => row.subtitle === 'stage')!
+    expect(stage).toMatchObject({ collapsed: true, eventDepth: 0, hasChildren: true })
+    store.toggleTrack(stage.id)
+    expect(store.rows.filter(row => row.sourceId === stage.sourceId && row.trackIds.includes(21)).map(row => row.eventDepth)).toEqual([0, 1, 2])
+    store.toggleTrack(stage.id)
+    expect(store.rows.filter(row => row.trackIds.includes(21))).toHaveLength(2)
+  })
+
   it('reuses an empty tab, rejects invalid projects and ignores closed file-picker targets', async () => {
     const first = sessions.activeSession
     await sessions.openProject(new File(['invalid'], 'bad.json'))

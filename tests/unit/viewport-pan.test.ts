@@ -22,8 +22,8 @@ function harness(origin = 0n) {
     frames.clear()
     for (const callback of pending) callback(wall)
   }
-  function settle(): void {
-    for (let count = 0; count < 120 && active; count++) tick()
+  function settle(elapsed = 16): void {
+    for (let count = 0; count < 120 && active; count++) tick(elapsed)
     expect(active).toBe(false)
     expect(frames.size).toBe(0)
   }
@@ -31,6 +31,14 @@ function harness(origin = 0n) {
 }
 
 describe('smooth viewport panning', () => {
+  it.each([-2n, 2n])('finishes a %s ns pan at 120 Hz', delta => {
+    const view = harness()
+    view.navigate({ start: 100n, end: 200n })
+    view.motion.pan(delta)
+    view.settle(1000 / 120)
+    expect(view.range()).toEqual({ start: 100n + delta, end: 200n + delta })
+  })
+
   it.each([0n, 1700000000000000000n])('animates a 20 percent step and preserves exact time at origin %s', origin => {
     const view = harness(origin)
     const initial = view.range()

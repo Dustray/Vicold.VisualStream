@@ -22,6 +22,22 @@ async function project(page: Page): Promise<ProjectSnapshot> {
 
 function width(snapshot: ProjectSnapshot): bigint { return BigInt(snapshot.viewport.end) - BigInt(snapshot.viewport.start) }
 
+test('grabbing the outer edge of an overview handle keeps the opposite edge fixed', async ({ page }) => {
+  await ready(page)
+  const full = await project(page)
+  await page.getByRole('button', { name: '放大时间轴', exact: true }).click()
+  const before = await project(page)
+  const box = (await page.locator('.timeline-overview').boundingBox())!
+  const right = box.x + 170 + Number(BigInt(before.viewport.end) - BigInt(full.viewport.start)) / Number(width(full)) * (box.width - 183)
+  await page.mouse.move(right + 3, box.y + 15)
+  await page.mouse.down()
+  await page.mouse.move(right - 24, box.y + 15, { steps: 3 })
+  await page.mouse.up()
+  const after = await project(page)
+  expect(after.viewport.start).toBe(before.viewport.start)
+  expect(width(after)).toBeLessThan(width(before))
+})
+
 test('A and D animate the viewport, accumulate short taps, and yield to direct navigation', async ({ page }) => {
   await page.addInitScript(() => {
     const positions: number[] = []

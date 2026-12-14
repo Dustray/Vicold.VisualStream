@@ -58,13 +58,16 @@ export class ViewportZoom {
     if (this.targetSpan === null) return
     const span = duration(this.read())
     const elapsed = Math.max(0, wall - this.lastWall)
-    this.lastWall = wall
     const distance = Math.log(Number(this.targetSpan) / Number(span))
     const difference = span > this.targetSpan ? span - this.targetSpan : this.targetSpan - span
     const next = Math.abs(distance) < 0.0005 || difference <= 1n ? this.targetSpan : BigInt(Math.round(Number(span) * Math.exp(distance * (1 - Math.exp(-elapsed / 45)))))
-    const start = this.anchor - BigInt(Math.round(Number(next) * this.ratio))
-    this.update(fitRange({ start, end: start + next }, this.bounds()))
-    if (next === this.targetSpan) { this.cancel(); return }
+    // 跨度变化舍入为零时保留累计时间，避免高刷新率下停在目标附近。
+    if (next !== span) {
+      this.lastWall = wall
+      const start = this.anchor - BigInt(Math.round(Number(next) * this.ratio))
+      this.update(fitRange({ start, end: start + next }, this.bounds()))
+    }
+    if (this.targetSpan === null || next === this.targetSpan) { this.cancel(); return }
     this.frame = this.scheduler.request(time => this.advance(time))
   }
 }

@@ -47,11 +47,14 @@ export class ViewportPan {
     const span = duration(range)
     this.target = fitRange({ start: this.target, end: this.target + span }, this.bounds()).start
     const elapsed = Math.max(0, wall - this.lastWall)
-    this.lastWall = wall
     const distance = this.target - range.start
     const threshold = span / 10000n || 1n
     const next = (distance < 0n ? -distance : distance) <= threshold ? this.target : range.start + BigInt(Math.round(Number(distance) * (1 - Math.exp(-elapsed / 40))))
-    this.update({ start: next, end: next + span })
+    // 位移舍入为零时保留累计时间，避免高刷新率下停在目标附近。
+    if (next !== range.start) {
+      this.lastWall = wall
+      this.update({ start: next, end: next + span })
+    }
     if (this.target === null || next === this.target) { this.cancel(); return }
     this.frame = this.scheduler.request(time => this.advance(time))
   }

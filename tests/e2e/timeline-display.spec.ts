@@ -131,6 +131,19 @@ test('E and Q step speeds, synchronize demo and slider, and leave text editing a
   expect(errors).toEqual([])
 })
 
+test('a nanosecond trace draws the ruler and remains interactive with fractional tick spacing', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto('/')
+  const traceEvents = [{ ph: 'X', pid: 1, tid: 1, name: 'tiny_event', ts: 0, dur: 0.02 }]
+  await page.getByTestId('trace-input').setInputFiles({ name: 'tiny.perfetto.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ traceEvents })) })
+  await expect(page.locator('.timeline-heading')).toContainText('20 ns')
+  await expect(page.locator('.timeline-mode')).toHaveText('原始区间')
+  await page.locator('.timeline-overlay').hover({ position: { x: 380, y: 31 + 2 * 29 + 14 } })
+  await expect(page.locator('.timeline-tooltip')).toContainText('tiny_event')
+  expect(errors).toEqual([])
+})
+
 test('wheel scroll interpolates both axes and reaches the requested position', async ({ page }) => {
   await ready(page)
   const samples = await page.evaluate(async () => {

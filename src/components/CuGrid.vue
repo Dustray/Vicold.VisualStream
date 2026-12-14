@@ -46,11 +46,12 @@ function draw(): void {
   // 列数按正方形边长计算，行数向上取整——每格恒为正方形，行末空位留白。
   const compact = props.compact === true
   if (compact) { cellHeight = 14; cellWidth = 14; gap = 3 } else { cellHeight = 43; gap = 6 }
+  const edge = compact ? 0 : padding
   columns = compact
-    ? Math.max(8, Math.floor((width - padding * 2 + gap) / (14 + gap)))
+    ? Math.max(8, Math.floor((width - edge * 2 + gap) / (14 + gap)))
     : Math.max(4, Math.min(16, Math.floor((width + gap) / 80)))
   if (!compact) cellWidth = (width - padding * 2 - gap * (columns - 1)) / columns
-  const nextHeight = Math.ceil(props.device.cus.length / columns) * (cellHeight + gap) - gap + padding * 2
+  const nextHeight = Math.ceil(props.device.cus.length / columns) * (cellHeight + gap) - gap + edge * 2
   height.value = nextHeight
   const ratio = Math.min(window.devicePixelRatio || 1, 2)
   const targetWidth = Math.round(width * ratio)
@@ -67,8 +68,8 @@ function draw(): void {
   paintedDevice = props.device
   paintedCompact = compact
   for (const [index, cu] of props.device.cus.entries()) {
-    const left = padding + (index % columns) * (cellWidth + gap)
-    const top = padding + Math.floor(index / columns) * (cellHeight + gap)
+    const left = edge + (index % columns) * (cellWidth + gap)
+    const top = edge + Math.floor(index / columns) * (cellHeight + gap)
     const events = store.activeByCu.get(cu.id) ?? []
     const selected = store.selectedCuId === cu.id
     const name = events[0]?.name
@@ -131,8 +132,9 @@ function draw(): void {
 function schedule(): void { if (!frame) frame = requestAnimationFrame(draw) }
 function hit(event: PointerEvent): number {
   const bounds = canvas.value!.getBoundingClientRect()
-  const horizontal = event.clientX - bounds.left - padding
-  const vertical = event.clientY - bounds.top - padding
+  const edge = props.compact === true ? 0 : padding
+  const horizontal = event.clientX - bounds.left - edge
+  const vertical = event.clientY - bounds.top - edge
   const column = Math.floor(horizontal / (cellWidth + gap))
   const row = Math.floor(vertical / (cellHeight + gap))
   if (column < 0 || column >= columns || horizontal % (cellWidth + gap) > cellWidth || vertical % (cellHeight + gap) > cellHeight) return -1

@@ -21,11 +21,21 @@ function harness(initial: TimeRange, bounds = initial) {
     frames.clear()
     for (const callback of pending) callback(wall)
   }
-  function settle(): void { for (let count = 0; count < 120 && active; count++) tick(); expect(active).toBe(false) }
+  function settle(elapsed = 16): void { for (let count = 0; count < 120 && active; count++) tick(elapsed); expect(active).toBe(false) }
   return { zoom, samples, tick, settle, range: () => range, active: () => active, navigate: (next: TimeRange) => { zoom.cancel(); range = next } }
 }
 
 describe('smooth viewport zoom', () => {
+  it('finishes the last two nanoseconds in either direction at 120 Hz', () => {
+    const view = harness({ start: 0n, end: 102n })
+    view.zoom.zoom(0.5, 1)
+    view.settle(1000 / 120)
+    expect(view.range()).toEqual({ start: 2n, end: 102n })
+    view.zoom.zoom(2, 1)
+    view.settle(1000 / 120)
+    expect(view.range()).toEqual({ start: 0n, end: 102n })
+  })
+
   it('exposes the final anchored range before animation so details can be fetched ahead', () => {
     const view = harness({ start: 0n, end: 1_000_000n })
     expect(view.zoom.destination).toBeNull()

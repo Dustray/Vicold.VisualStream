@@ -2,7 +2,7 @@ import { computed, inject, markRaw, onScopeDispose, provide, reactive, ref, shal
 import { defineStore, storeToRefs, type Pinia } from 'pinia'
 import { ComputeModelRegistry } from '../core/registry'
 import { WorkerTraceSource } from '../core/worker-source'
-import { clampTime, duration, fitRange, formatTime, isGapEvent, isWaitEvent, timeBuckets } from '../core/time'
+import { clampTime, duration, fitRange, formatTime, timeBuckets } from '../core/time'
 import { persistProject } from '../core/project'
 import { defaultPlaybackSpeed, playbackSpeeds, stepPlaybackSpeed } from '../core/playback-speed'
 import { readHistoryFile } from '../core/file-history'
@@ -47,14 +47,8 @@ function setupReplay() {
     lastPreset: playbackSpeeds.indexOf(defaultPlaybackSpeed),
   })
   const selectedSourceIds = ref(new Set<string>())
-  // Monokernel 语义显示开关：wait = kernel 内 barrier 等待，gap = 跨 launch 空泡；一键隐藏/显示。默认隐藏，聚焦计算算子。
-  const hideWaitEvents = ref(true)
-  const hideGapEvents = ref(true)
   // 资源矩阵缩略视图：折叠的设备以纯色小方格显示 CU 状态。
   const compactDevices = ref(new Set<string>())
-  const eventDisplayFilter = (event: { name?: string }): boolean => !(hideWaitEvents.value && isWaitEvent(event.name ?? '')) && !(hideGapEvents.value && isGapEvent(event.name ?? ''))
-  // 统计口径与显示保持一致：被隐藏的 wait/gap 不纳入 CU 利用率与活动概览统计。
-  const statisticsExcludes = computed<NameExcludes>(() => [...(hideWaitEvents.value ? ['wait'] : []), ...(hideGapEvents.value ? ['gap'] : [])])
   const timelineFocus = shallowRef<{ sourceId: string; trackId?: number; eventDepth?: number } | null>(null)
   const loading = ref(false)
   const progress = ref<ImportProgress>({ stage: '', fraction: 0 })
@@ -145,6 +139,14 @@ function setupReplay() {
     compactDevices.value = compact ? new Set(displayedDevices.value.map(device => device.id)) : new Set()
   }
   const totalTracks = computed(() => sources.value.reduce((total, source) => total + source.source.metadata.trackCount, 0))
+  // 时间轴 rank（计算卡）过滤：null = 全部；按 rank 号统一过滤，跨文件同 rank 的 per-CU 与 stage 行全部显示。
+  const timelineRankFilter = ref<number | null>(null)
+  // 下拉只展示一份 rank 列表，不受打开的文件数影响。
+  const timelineRankOptions = computed(() => {
+    const ranks = new Set<number>()
+    for (const device of devices.value) if (device.rank !== null) ranks.add(device.rank)
+    return [...ranks].sort((left, right) => left - right)
+  })
   const activeTrackCount = computed(() => new Set(activeEvents.value.map(event => `${event.sourceId}:${event.trackId}`)).size)
   const trackLabel = (sourceId: string, trackId: number) => trackCache.get(sourceId)?.find(track => track.id === trackId)?.name || `轨道 ${trackId}`
   const diagnostics = computed(() => [...new Set(sources.value.flatMap(source => source.diagnostics))])
@@ -158,8 +160,20 @@ function setupReplay() {
     if (!deviceList.length) return [{ id: `${source.source.metadata.id}/source`, kind: 'source' as const, label: source.source.metadata.filename, subtitle: 'Perfetto', sourceId: source.source.metadata.id, trackIds: [] }, ...trackRows(source.source.metadata.id, trackCache.get(source.source.metadata.id) ?? [], collapsedTracks.value)]
     const modeLabel = source.modelId === 'monokernel' ? 'Monokernel' : 'Megakernel'
     const result: TimelineRow[] = []
-    for (const device of deviceList) {
+    for (const device of timelineRankFilter.value === null ? deviceList : deviceList.filter(device => device.rank === timelineRankFilter.value)) {
       result.push({ id: device.id, kind: 'device', label: device.label, subtitle: device.rank === null ? modeLabel : `Rank ${device.rank}`, sourceId: source.source.metadata.id, trackIds: [] })
+      // Monokernel device stages：rank 级阶段轨道（decode steps 嵌套 stage + grid），挂在设备行下方。
+      if (source.modelId === 'monokernel' && device.stageTracks?.length) for (const stage of device.stageTracks) {
+        const track = trackCache.get(source.source.metadata.id)?.find(track => track.id === stage.id)
+        const rowId = `${device.id}/stage/${stage.id}`
+        const maxDepth = track?.maxDepth ?? 0
+        const collapsed = !expandedGroups.value.has(rowId)
+        result.push({ id: rowId, kind: 'track', label: stage.name || track?.name || `阶段轨道 ${stage.id}`, subtitle: 'stage', sourceId: source.source.metadata.id, trackIds: [stage.id], treeDepth: 0, hasChildren: maxDepth > 0, collapsed, eventDepth: maxDepth > 0 ? 0 : undefined })
+        if (!collapsed) {
+          // 嵌套 stage 展开：按深度拆行（depth 1..maxDepth），与默认模式轨道深度行一致。
+          for (let depth = 1; depth <= maxDepth; depth++) result.push({ id: `${rowId}/depth/${depth}`, kind: 'track', label: `深度 ${depth}`, subtitle: `#${stage.id}`, sourceId: source.source.metadata.id, trackIds: [stage.id], treeDepth: 1, eventDepth: depth })
+        }
+      }
       for (const cu of device.cus) for (const group of cu.groups) {
         result.push({ id: group.id, kind: 'group', label: source.modelId === 'monokernel' ? `CU ${String(cu.index).padStart(2, '0')}` : `CU ${String(cu.index).padStart(2, '0')}`, subtitle: source.modelId === 'monokernel' ? 'occupancy' : `group_${group.index}`, sourceId: source.source.metadata.id, cuId: cu.id, groupId: group.id, trackIds: group.trackIds })
         if (expandedGroups.value.has(group.id)) for (const trackId of group.trackIds) {
@@ -261,6 +275,7 @@ function setupReplay() {
     overviewMetric.value = id === 'default' ? 'density' : 'utilization'
     expandedGroups.value = new Set()
     collapsedTracks.value = new Set()
+    timelineRankFilter.value = null
     ui.timelineScrollTop = 0
     pendingProject.value = null
   }
@@ -474,11 +489,10 @@ function setupReplay() {
     const version = ++overviewActivityVersion
     const range = { ...bounds.value }
     const models = [...selectedSources.value]
-    const excludes = statisticsExcludes.value
     overviewActivityLoading.value = true
     overviewActivityError.value = null
     try {
-      const results = await Promise.all(models.map(source => source.activity(range, 180, excludes)))
+      const results = await Promise.all(models.map(source => source.activity(range, 180)))
       if (version !== overviewActivityVersion) return
       const bins = timeBuckets(range, 180).map(bin => ({ ...bin, busyDuration: 0n }))
       for (const result of results) for (const [index, bin] of result.entries()) bins[index]!.busyDuration += bin.busyDuration
@@ -495,14 +509,6 @@ function setupReplay() {
     }
     if (!supportsCu.value && overviewMetric.value !== 'density') overviewMetric.value = 'density'
     if (supportsCu.value && overviewMetric.value === 'utilization') void refreshOverviewActivity()
-  })
-  // wait / gap 显隐切换时同步刷新活动概览统计（与显示口径一致）。
-  watch(statisticsExcludes, () => {
-    if (!supportsCu.value || !overviewActivity.value.length) return
-    overviewActivityVersion++
-    overviewActivity.value = []
-    overviewActivityError.value = null
-    if (overviewMetric.value === 'utilization') void refreshOverviewActivity()
   })
   function removeSource(id: string): void {
     clock.pause()
@@ -523,9 +529,8 @@ function setupReplay() {
   }
 
   function publishActive(events: ReplayEvent[]): void {
-    const filtered = hideWaitEvents.value || hideGapEvents.value ? events.filter(eventDisplayFilter) : events
     const previous = activeEvents.value
-    if (previous.length !== filtered.length || filtered.some((event, index) => event !== previous[index])) activeEvents.value = filtered
+    if (previous.length !== events.length || events.some((event, index) => event !== previous[index])) activeEvents.value = events
   }
   async function refreshActive(time: bigint, force = false): Promise<void> {
     if (disposed) return
@@ -563,8 +568,7 @@ function setupReplay() {
       setViewport({ start: time - span / 5n, end: time + span * 4n / 5n })
     }
   })
-  // wait / gap 显隐切换：基于已缓存的当前活动事件立即重新发布（不重查数据），驱动 CU 矩阵、当前任务表与 Inspector 同步刷新。
-  watch([hideWaitEvents, hideGapEvents], () => { if (activeCache) publishActive(activeCache.index.at(currentTime.value)) })
+  // 活动事件始终与记录一致发布（wait/gap 显隐功能已移除）。
   function seek(time: bigint): void { stepVersion++; clock.seek(time) }
   function configurePlayback(time: bigint): void {
     clock.configure(bounds.value)
@@ -581,7 +585,11 @@ function setupReplay() {
   function stopPan(): void { viewportPan.cancel() }
   function zoomDestination(): TimeRange | null { return viewportZoom.destination }
   function setZoomPointer(ratio: number | null): void { zoomPointer = ratio }
-  function setViewport(range: TimeRange): void { stopZoom(); viewport.value = fitRange(range, bounds.value) }
+  function setViewport(range: TimeRange): void {
+    stopZoom()
+    const next = fitRange(range, bounds.value)
+    if (next.start !== viewport.value.start || next.end !== viewport.value.end) viewport.value = next
+  }
   function fit(): void { setViewport(bounds.value) }
   function pan(delta: bigint): void {
     viewportZoom.cancel()
@@ -643,7 +651,13 @@ function setupReplay() {
     collapsedTracks.value = collapsed
     timelineFocus.value = { sourceId: event.sourceId, trackId: event.trackId, ...(event.depth > 0 ? { eventDepth: event.depth } : {}) }
   }
-  function toggleTrack(id: string): void { const next = new Set(collapsedTracks.value); if (next.has(id)) next.delete(id); else next.add(id); collapsedTracks.value = next }
+  function toggleTrack(id: string): void {
+    if (supportsCu.value) return toggleGroup(id)
+    const next = new Set(collapsedTracks.value)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    collapsedTracks.value = next
+  }
   function setTracksExpanded(expanded: boolean): void {
     if (supportsCu.value) return
     const next = new Set(collapsedTracks.value)
@@ -724,7 +738,7 @@ function setupReplay() {
     setTimeout(async () => {
       if (version !== searchVersion) return
       try {
-        const results = (await Promise.all(displayedSources.value.map(source => source.search(value.trim(), 100)))).flat().filter(eventDisplayFilter).sort((left, right) => left.start < right.start ? -1 : 1)
+        const results = (await Promise.all(displayedSources.value.map(source => source.search(value.trim(), 100)))).flat().sort((left, right) => left.start < right.start ? -1 : 1)
         if (version === searchVersion) searchResults.value = results.slice(0, 100)
       } catch (error) { if (version === searchVersion) notify(String(error), 'error') }
       finally { if (version === searchVersion) searching.value = false }
@@ -799,7 +813,7 @@ function setupReplay() {
     notify('项目布局、书签、时钟偏移与播放位置已恢复')
   }
 
-  return { timelineCache, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, hideWaitEvents, hideGapEvents, statisticsExcludes, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, selectedDeviceId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, setOffset, notify, saveProject, restoreProject }
+  return { timelineCache, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, selectedDeviceId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, setOffset, notify, saveProject, restoreProject }
 }
 
 export function createReplayStore(id: string, pinia?: Pinia) { return defineStore(`replay:${id}`, setupReplay)(pinia) }
