@@ -28,6 +28,36 @@ describe('playback clock', () => {
     expect(clock.snapshot().time).toBe(250_000_000n)
   })
 
+  it.each([0n, 200n, 275n, 300n])('enters the loop on play from outside at %s', time => {
+    const clock = new PlaybackClock(() => 0)
+    clock.configure({ start: 0n, end: 300n })
+    clock.seek(time)
+    clock.setLoop({ start: 100n, end: 200n })
+    expect(clock.snapshot().time).toBe(time)
+    clock.toggle()
+    expect(clock.snapshot()).toMatchObject({ time: 100n, playing: true })
+  })
+
+  it('resumes inside the loop and respects changes while playing or buffering', () => {
+    const clock = new PlaybackClock(() => 0)
+    clock.configure({ start: 0n, end: 300n })
+    clock.play()
+    clock.setLoop({ start: 100n, end: 200n })
+    expect(clock.snapshot().time).toBe(100n)
+    clock.seek(150n)
+    clock.pause()
+    clock.play()
+    expect(clock.snapshot().time).toBe(150n)
+    clock.setBuffering(true)
+    clock.setLoop({ start: 210n, end: 240n })
+    expect(clock.snapshot().time).toBe(210n)
+    clock.seek(0n)
+    expect(clock.snapshot().time).toBe(210n)
+    clock.setLoop(null)
+    clock.seek(0n)
+    expect(clock.snapshot().time).toBe(0n)
+  })
+
   it('wraps across several loop lengths and stops at the trace end', () => {
     let wall = 0
     const clock = new PlaybackClock(() => wall)

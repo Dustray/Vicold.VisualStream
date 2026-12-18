@@ -12,6 +12,22 @@ function request(density = true): TimelineRequest {
 }
 
 describe('timeline prefetch cache', () => {
+  it('keeps a light recent view but drops large entries and in-flight deliveries on suspend', async () => {
+    const cache = new TimelineCache()
+    const small = request()
+    await cache.load(small)
+    cache.suspend()
+    expect(cache.covers(small)).toBe(true)
+    const large = { ...request(), trackIds: Array.from({ length: 13000 }, (_, id) => id) }
+    await cache.load(large)
+    const pending = request()
+    const running = cache.load(pending)
+    cache.suspend()
+    await running
+    expect(cache.covers(large)).toBe(false)
+    expect(cache.covers(pending)).toBe(false)
+  })
+
   it('uses the same absolute bucket grid when panning and prefetching across negative timestamps', async () => {
     const cache = new TimelineCache()
     const full = { ...request(), resolution: 11, range: { start: -3213n, end: 3217n } }

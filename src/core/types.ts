@@ -1,3 +1,4 @@
+import type { Analysis, AnalysisQuery } from '../engine/trace-analysis'
 export type Nanoseconds = bigint
 export type ComputeModelId = 'default' | 'megakernel' | 'monokernel'
 export type SqlValue = bigint | number | string | Uint8Array | null
@@ -14,7 +15,7 @@ export interface RawSpan extends TimeRange {
   incomplete: boolean
 }
 export interface EventPage { events: RawSpan[]; truncated: boolean }
-export interface DensityBin extends TimeRange { trackId: number; count: number; name?: string; representativeDuration?: bigint; depth?: number; event?: TimeRange & { id: number } }
+export interface DensityBin extends TimeRange { trackId: number; count: number; name?: string; representativeDuration?: bigint; representativeFullDuration?: bigint; depth?: number; event?: TimeRange & { id: number } }
 export interface ActivityBin extends TimeRange { busyDuration: bigint }
 export interface RangeStatistics { count: number; sumDuration: bigint; unionDuration: bigint }
 export interface TrackGroup { id: string; trackIds: number[] }
@@ -38,13 +39,14 @@ export interface EventQuery extends TimeRange { trackIds?: number[]; limit?: num
 export interface DensityQuery extends EventQuery { buckets: number; byDepth?: boolean; excludes?: NameExcludes }
 export interface ParsedTraceSource {
   readonly metadata: SourceMetadata
+  analyze?(query: AnalysisQuery): Promise<Analysis>
   tracks(): Promise<RawTrack[]>
   events(query: EventQuery): Promise<EventPage>
   density(query: DensityQuery): Promise<DensityBin[]>
   statistics(query: EventQuery): Promise<RangeStatistics>
   groupedStatistics(range: TimeRange, groups: TrackGroup[], excludes?: NameExcludes): Promise<GroupStatistics[]>
   activity(range: TimeRange, groups: TrackGroup[], buckets: number, excludes?: NameExcludes): Promise<ActivityBin[]>
-  search(text: string, limit?: number): Promise<RawSpan[]>
+  search(text: string, limit?: number, trackIds?: number[]): Promise<RawSpan[]>
   boundary(time: bigint, direction: -1 | 1): Promise<bigint | null>
   args(argSetId: number): Promise<Record<string, string>>
   close(): void
@@ -91,7 +93,7 @@ export interface ReplayDataSource {
   statistics(query: EventQuery): Promise<RangeStatistics>
   cuStatistics(range: TimeRange, excludes?: NameExcludes): Promise<GroupStatistics[]>
   activity(range: TimeRange, buckets: number, excludes?: NameExcludes): Promise<ActivityBin[]>
-  search(text: string, limit?: number): Promise<ReplayEvent[]>
+  search(text: string, limit?: number, trackIds?: number[]): Promise<ReplayEvent[]>
   boundary(time: bigint, direction: -1 | 1): Promise<bigint | null>
 }
 export interface ComputeModelPlugin {

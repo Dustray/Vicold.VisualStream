@@ -84,7 +84,7 @@ function setupReplay() {
   const selectionStats = shallowRef<RangeStatistics | null>(null)
   const statisticsLoading = ref(false)
   const toast = ref<{ message: string; kind: 'error' | 'info' } | null>(null)
-  const activeView = ref<'resources' | 'tasks' | 'utilization' | 'metrics'>('tasks')
+  const activeView = ref<'resources' | 'tasks' | 'utilization' | 'analysis' | 'metrics'>('tasks')
   const pendingProject = shallowRef<ProjectSnapshot | null>(null)
   const trackCache = new Map<string, RawTrack[]>()
   const timelineCache = markRaw(new TimelineCache())
@@ -266,7 +266,18 @@ function setupReplay() {
     trackCache.clear()
     activeCache = null
   }
+  function releaseViewCache(): void {
+    timelineCache.suspend()
+    activeGeneration++
+    activeTarget = null
+    activeCache = null
+  }
+
   async function initialize(): Promise<void> {
+    if (sources.value.length) {
+      if (!activeCache && !activeEvents.value.length) void refreshActive(currentTime.value)
+      return
+    }
     // 计算模式默认记住上一次的选择；localStorage 不可用时保持 'default'。
     try {
       const saved = localStorage.getItem('visualstream.computeModel')
@@ -648,7 +659,7 @@ function setupReplay() {
     if (event) void selectEvent(event)
     else { selectedEvent.value = null; eventArgs.value = {} }
   }
-  function focusEventTrack(event: ReplayEvent): void {
+  function focusEventTrack(event: Pick<ReplayEvent, 'sourceId' | 'trackId' | 'depth'>): void {
     const tracks = trackCache.get(event.sourceId) ?? []
     const byId = new Map(tracks.map(track => [track.id, track]))
     const collapsed = new Set(collapsedTracks.value)
@@ -718,7 +729,12 @@ function setupReplay() {
     seek(range.start)
     clock.play()
   }
-  function toggleLoop(): void { if (!selection.value) { notify('先拖动框选一个时间区间'); return }; looping.value = !looping.value; clock.setLoop(looping.value ? selection.value : null) }
+  function toggleLoop(): void {
+    if (!selection.value && selectedEvent.value) setSelection(selectedEvent.value)
+    if (!selection.value) { notify('请先选择算子或框选一个时间区间'); return }
+    looping.value = !looping.value
+    clock.setLoop(looping.value ? selection.value : null)
+  }
   function addBookmark(): void { bookmarks.value = [...bookmarks.value, { id: crypto.randomUUID(), time: currentTime.value, label: `标记 ${bookmarks.value.length + 1}` }]; notify(`已标记 ${formatTime(currentTime.value)}`) }
   function removeBookmark(id: string): void { bookmarks.value = bookmarks.value.filter(bookmark => bookmark.id !== id) }
   function setOffset(sourceId: string, value: bigint): void {
@@ -745,11 +761,12 @@ function setupReplay() {
   watch([searchText, displayedSources], ([value]) => {
     const version = ++searchVersion
     if (!value.trim()) { searchResults.value = []; searching.value = false; return }
+    searchResults.value = []
     searching.value = true
     setTimeout(async () => {
       if (version !== searchVersion) return
       try {
-        const results = (await Promise.all(displayedSources.value.map(source => source.search(value.trim(), 100)))).flat().sort((left, right) => left.start < right.start ? -1 : 1)
+        const results = (await Promise.all(displayedSources.value.map(source => source.search(value.trim(), 100, activeTrackIds.value)))).flat().sort((left, right) => left.start < right.start ? -1 : 1)
         if (version === searchVersion) searchResults.value = results.slice(0, 100)
       } catch (error) { if (version === searchVersion) notify(String(error), 'error') }
       finally { if (version === searchVersion) searching.value = false }
@@ -761,7 +778,7 @@ function setupReplay() {
     if (!range || !sources.length) { statisticsLoading.value = false; return }
     statisticsLoading.value = true
     statisticsQuery.schedule(async () => {
-      const results = await Promise.all(sources.map(source => source.statistics(range)))
+      const results = await Promise.all(sources.map(source => source.statistics(activeTrackIds.value ? { ...range, trackIds: activeTrackIds.value } : range)))
       return { count: results.reduce((result, item) => result + item.count, 0), sumDuration: results.reduce((result, item) => result + item.sumDuration, 0n), unionDuration: results.length === 1 ? results[0]!.unionDuration : -1n }
     })
   }, { flush: 'sync' })
@@ -824,7 +841,7 @@ function setupReplay() {
     notify('项目布局、书签、时钟偏移与播放位置已恢复')
   }
 
-  return { timelineCache, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, selectedDeviceId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, setOffset, notify, saveProject, restoreProject }
+  return { timelineCache, releaseViewCache, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, selectedDeviceId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, setOffset, notify, saveProject, restoreProject }
 }
 
 export function createReplayStore(id: string, pinia?: Pinia) { return defineStore(`replay:${id}`, setupReplay)(pinia) }

@@ -1,5 +1,5 @@
 import type { SqlRow } from '../../core/types'
-import { encodeRequest, QueryRows, RpcFrames } from './protocol'
+import { type RowConsumer, encodeRequest, QueryRows, RpcFrames } from './protocol'
 
 interface PendingRequest { method: number; query: QueryRows; resolve: (rows: SqlRow[]) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
 
@@ -64,7 +64,7 @@ export class NativePerfettoEngine {
 
   append(bytes: Uint8Array): Promise<void> { return this.enqueue(async () => { await this.request(1, { appendTraceData: bytes }) }) }
   finish(): Promise<void> { return this.enqueue(async () => { await this.request(2, {}, 300000) }) }
-  query(sql: string): Promise<SqlRow[]> { return this.enqueue(() => this.request(3, { queryArgs: { sqlQuery: sql } }, 600000)) }
+  query(sql: string, consume?: RowConsumer): Promise<SqlRow[]> { return this.enqueue(() => this.request(3, { queryArgs: { sqlQuery: sql } }, 600000, consume)) }
   close(): void { this.fail(new Error('Perfetto 引擎已关闭')) }
 
   private enqueue<Result>(operation: () => Promise<Result>): Promise<Result> {
@@ -72,7 +72,7 @@ export class NativePerfettoEngine {
     this.queue = result.catch(() => {})
     return result
   }
-  private request(method: number, payload: Record<string, unknown>, timeout = 60000): Promise<SqlRow[]> {
+  private request(method: number, payload: Record<string, unknown>, timeout = 60000, consume?: RowConsumer): Promise<SqlRow[]> {
     return new Promise((resolve, reject) => {
       // 查询超时只放弃当前请求，不判死引擎：大 trace 的首批聚合查询可能远超 60 秒，
       // 引擎与 sidecar 进程本身仍健康；只有整理（finish）超时才视为不可恢复。
@@ -80,7 +80,7 @@ export class NativePerfettoEngine {
         if (method === 2) { this.fail(new Error('Perfetto 整理事件超时，请重新导入或减少同时打开的大文件。')); return }
         this.rejectPending(new Error('Perfetto 查询超时，请稍后重试或减少同时打开的大文件。'))
       }, timeout)
-      this.pending = { method, query: new QueryRows(), resolve, reject, timer }
+      this.pending = { method, query: new QueryRows(consume), resolve, reject, timer }
       try { this.socket?.send(encodeRequest(this.sequence++, method, payload) as unknown as ArrayBuffer) }
       catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))) }
     })

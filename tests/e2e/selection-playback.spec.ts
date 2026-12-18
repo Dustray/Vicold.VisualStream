@@ -41,6 +41,15 @@ test('selection playback starts inside the selection, loops, pauses and restarts
   const end = Number(BigInt(selected.selection!.end)) / 1e6
   expect(Number(BigInt(selected.time)) / 1e6).toBeLessThan(start)
 
+  const loopButton = page.getByRole('button', { name: '循环选区', exact: true })
+  await loopButton.click()
+  await page.getByRole('button', { name: '播放重放', exact: true }).click()
+  const initial = await samples(page, 10)
+  expect(initial.every(value => value >= start - 0.001 && value < end + 0.001)).toBe(true)
+  await page.getByRole('button', { name: '暂停重放', exact: true }).click()
+  await loopButton.click()
+  await page.getByRole('button', { name: '回到起点', exact: true }).click()
+
   await page.getByRole('slider', { name: '重放速度' }).fill('5')
   await page.getByRole('button', { name: '播放选区', exact: true }).click()
   await expect(page.getByRole('button', { name: '暂停重放', exact: true })).toBeVisible()

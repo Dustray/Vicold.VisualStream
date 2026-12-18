@@ -82,7 +82,10 @@ export class RpcFrames {
   }
 }
 
+export type RowConsumer = (cells: readonly SqlValue[]) => void
+
 export class QueryRows {
+  constructor(private readonly consume?: RowConsumer) {}
   columns: string[] = []
   rows: SqlRow[] = []
   private cells: SqlValue[] = []
@@ -105,8 +108,9 @@ export class QueryRows {
         else if (type === 5) value = batch.blobCells?.[blobIndex++] ?? new Uint8Array()
         this.cells.push(value)
         if (this.cells.length === this.columns.length && this.columns.length) {
-          this.rows.push(Object.fromEntries(this.columns.map((column, index) => [column, this.cells[index]!])))
-          this.cells = []
+          if (this.consume) this.consume(this.cells)
+          else this.rows.push(Object.fromEntries(this.columns.map((column, index) => [column, this.cells[index]!])))
+          this.cells.length = 0
         }
       }
       if (batch.isLastBatch) last = true

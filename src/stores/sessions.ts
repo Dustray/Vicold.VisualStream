@@ -16,6 +16,7 @@ export const useSessionsStore = defineStore('sessions', () => {
   function suspend(store: ReplayStore): void {
     store.clock.pause()
     store.stopZoom()
+    store.releaseViewCache()
     store.setZoomPointer(null)
     store.spaceHeld = false
     store.spaceUsed = false

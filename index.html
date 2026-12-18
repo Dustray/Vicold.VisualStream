@@ -9,7 +9,12 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div role="status" style="position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:#0c0f16;color:#b4ccf7;font:14px system-ui">
+        <img src="/favicon.svg" width="36" height="36" alt="" />
+        正在启动 VisualStream…
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

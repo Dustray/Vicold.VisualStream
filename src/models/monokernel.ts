@@ -28,7 +28,7 @@ export class MonokernelModel implements ComputeModelPlugin {
     // 线程轨道按 pid 分组；Monokernel 的 CU 线程名形如 SE0.SH0.CU3 (80 blocks)。
     const cuPattern = /^(SE\d+)\.(SH\d+)\.(CU\d+)/
     // device stages 进程（进程名含 "(device stages)"）：线程为 rank 级阶段轨道（stage 嵌套 + grid_stage）。
-    const stagePattern = /\(device stages\)/i
+    const stagePattern = /\(device stages\)|\/ operator stages$/i
     const processes = new Map<number, { name: string; lanes: Map<string, RawTrack[]> }>()
     // 收集所有线程轨道：TrackProcessor 会把线程名写入 track.name、pid 写入 subtitle 之外的字段。
     // 这里按 Perfetto 规范化后的层级处理：线程轨道的父链顶端是进程轨道。
@@ -59,7 +59,7 @@ export class MonokernelModel implements ComputeModelPlugin {
       if (!process || process.id >= 0) continue
       // rank 级阶段轨道（decode steps / grid）：按进程名识别，挂到同 rank 的设备。
       if (stagePattern.test(process.name)) {
-        const rankMatch = process.name.match(/rank (\d+)/i)
+        const rankMatch = process.name.match(/(?:rank |^TP)(\d+)/i)
         stageProcessRank.set(process.id, rankMatch ? Number(rankMatch[1]) : null)
         // 只收线程轨道（父链长于进程自身），排除进程占位轨道。
         if (track.name && !track.virtual && ancestry(track).length > 1) {
@@ -188,9 +188,9 @@ class MonokernelDataSource implements ReplayDataSource {
     const bins = await this.source.activity({ start: range.start + shift, end: range.end + shift }, this.devices.flatMap(device => device.cus.map(cu => ({ id: cu.id, trackIds: [...new Set(cu.groups.flatMap(group => group.trackIds))] }))), buckets, excludes)
     return bins.map(bin => ({ ...bin, start: bin.start - shift, end: bin.end - shift }))
   }
-  async search(text: string, limit = 100) {
+  async search(text: string, limit = 100, trackIds?: number[]) {
     const shift = this.source.metadata.start - this.offset
-    return (await this.source.search(text, limit)).map(event => this.mapEvent(event, shift)).filter((event): event is ReplayEvent => event !== null)
+    return (await this.source.search(text, limit, trackIds)).map(event => this.mapEvent(event, shift)).filter((event): event is ReplayEvent => event !== null)
   }
   async boundary(time: bigint, direction: -1 | 1) {
     const shift = this.source.metadata.start - this.offset

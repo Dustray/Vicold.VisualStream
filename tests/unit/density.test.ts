@@ -27,10 +27,20 @@ describe('colored density aggregation', () => {
       expect(bins).toEqual([
         { trackId: 1, start: origin, end: origin + 42n, count: 2, name: 'TASK_RMS_NORM_12', representativeDuration: 40n },
         { trackId: 1, start: origin + 50n, end: origin + 100n, count: 2, name: 'TASK_RMS_NORM_99', representativeDuration: 45n },
-        { trackId: 2, start: origin + 60n, end: origin + 100n, count: 1, name: 'OPEN_1', representativeDuration: 40n, event: { id: 5, start: origin + 60n, end: origin + 110n } },
+        { trackId: 2, start: origin + 60n, end: origin + 100n, count: 1, name: 'OPEN_1', representativeDuration: 40n, representativeFullDuration: 50n, event: { id: 5, start: origin + 60n, end: origin + 110n } },
       ])
       expect(eventColor(bins[0]!.name!)).toBe(eventColor(bins[1]!.name!))
       expect(await queryDensity(engine, { start: origin, end: origin + 100n, buckets: 2, trackIds: [2] }, origin + 110n)).toEqual([bins[2]])
+    } finally { database.close() }
+  })
+
+  it('preserves full hover duration for the representative chosen by clipped length', async () => {
+    const database = new DatabaseSync(':memory:')
+    try {
+      database.exec("CREATE TABLE slice (id INTEGER, track_id INTEGER, ts INTEGER, dur INTEGER, name TEXT); INSERT INTO slice VALUES (1, 7, -100, 110, 'outside'), (2, 7, 50, 80, '算子 A')")
+      const engine = { query: async (sql: string) => database.prepare(sql).all() as SqlRow[] }
+      const [bin] = await queryDensity(engine, { start: 0n, end: 100n, buckets: 1 }, 130n)
+      expect(bin).toMatchObject({ name: '算子 A', count: 2, representativeDuration: 50n, representativeFullDuration: 80n })
     } finally { database.close() }
   })
 

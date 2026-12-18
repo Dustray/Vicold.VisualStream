@@ -6,6 +6,8 @@ import { operatorColor as eventColor, operatorOpacity, resolvedTheme, themeColor
 import type { ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
 import { useReplayStore } from '../stores/replay'
 import type { TimelineRequest, TimelineTrackData } from '../engine/timeline-cache'
+import { LatestQuery } from '../engine/latest-query'
+import { hoverEventAt, readHoverEvents } from '../engine/timeline-hover'
 import { ScrollMotion } from '../engine/scroll-motion'
 import { fitTimelineLabel } from '../engine/timeline-label'
 import { TimelineGeometryCache } from '../engine/timeline-geometry'
@@ -22,7 +24,7 @@ const querying = ref(false)
 const dense = ref(true)
 const panning = ref(false)
 const scrollTop = ref(store.ui.timelineScrollTop)
-const tooltip = ref<{ left: number; top: number; label: string; description: string } | null>(null)
+const tooltip = ref<{ position: { left: string; top?: string; bottom?: string }; label: string; description: string; note?: string } | null>(null)
 const overviewHover = ref<{ left: number; index: number } | null>(null)
 const overviewBusy = computed(() => store.overviewActivity.reduce((total, bin) => total + bin.busyDuration, 0n))
 const overviewCapacity = computed(() => duration(store.bounds) * BigInt(store.cus.length))
@@ -87,7 +89,7 @@ const overviewTracks = computed(() => {
   }
   return tracks
 })
-const hits: { event?: ReplayEvent; bin?: ReplayDensity; left: number; right: number; top: number; bottom: number }[] = []
+const hits: { event?: ReplayEvent; bin?: ReplayDensity; row?: TimelineRow; left: number; right: number; top: number; bottom: number }[] = []
 let gesture: { kind: 'pan' | 'scrub' | 'select'; x: number; y: number; origin: bigint; viewport: TimeRange; event: ReplayEvent | null; resume: boolean; moved: boolean } | null = null
 let overviewGesture: { kind: 'left' | 'right' | 'move'; x: number; range: TimeRange } | null = null
 
@@ -106,14 +108,14 @@ function toX(time: bigint): number { return gutter + Number(time - store.viewpor
 function toTime(horizontal: number): bigint { return store.viewport.start + BigInt(Math.round((horizontal - gutter) / plotWidth() * Number(duration(store.viewport)))) }
 function position(event: PointerEvent | WheelEvent): { x: number; y: number } { const bounds = overlay.value!.getBoundingClientRect(); return { x: event.clientX - bounds.left, y: event.clientY - bounds.top } }
 function rememberPointer(horizontal: number): void { store.setZoomPointer(horizontal < gutter || horizontal > width - 13 ? null : (horizontal - gutter) / plotWidth()) }
-function pointerLeave(): void { tooltip.value = null; store.setZoomPointer(null) }
+function pointerLeave(): void { clearHover(); store.setZoomPointer(null) }
 function firstVisibleRow(padding = 0): number { return Math.max(0, layout.value.indexAt(scrollTop.value) - 1 - padding) }
 function visibleRows(padding = 0): TimelineRow[] { return store.rows.slice(firstVisibleRow(padding), Math.min(store.rows.length, layout.value.indexAt(scrollTop.value + height - ruler) + 3 + padding)) }
 function scheduleBackground(): void { backgroundDirty = true; scheduleOverlay() }
 function scheduleOverlay(): void { if (!drawFrame) drawFrame = requestAnimationFrame(draw) }
 function invalidate(): void {
   if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = null }
-  tooltip.value = null
+  clearHover()
   queryRequested = true
   scheduleBackground()
 }
@@ -282,7 +284,7 @@ function draw(): void {
           const barWidth = Math.min(right - left, Math.max(2, right - left - 0.5))
           canvas.fillRect(left, top + inset, barWidth, rowHeight - inset * 2)
           if (span.label) drawLabel(canvas, span.label, left, right - 0.5, centerY, ink)
-          hits.push({ bin: span.item, left, right: left + barWidth, top: top + inset, bottom: top + rowHeight - inset })
+          hits.push({ bin: span.item, row, left, right: left + barWidth, top: top + inset, bottom: top + rowHeight - inset })
         } else {
           const event = span.item
           const chosen = event.id === selectedEvent?.id && event.sourceId === selectedEvent.sourceId
@@ -377,6 +379,64 @@ function hitAt(x: number, y: number) {
   if (x < gutter || x >= width - 13 || y < ruler || y >= height) return
   return hits.findLast(hit => x >= hit.left && x < hit.right && y >= hit.top && y < hit.bottom)
 }
+type HoverPage = Awaited<ReturnType<typeof readHoverEvents>>
+let hoverPage: HoverPage | null = null
+const hoverQuery = new LatestQuery<{ page: HoverPage; time: bigint; depth?: number }>(({ page, time, depth }) => {
+  hoverPage = page
+  showHoverDetail(page, time, depth)
+}, error => {
+  if (tooltip.value) tooltip.value.note = '任务查询失败 · ' + String(error)
+})
+
+function clearHover(): void {
+  if (!tooltip.value) return
+  hoverQuery.cancel()
+  hoverPage = null
+  tooltip.value = null
+}
+function taskTimes(event: TimeRange): string {
+  return `${formatTime(event.start)} → ${formatTime(event.end)} · ${formatTime(duration(event))}`
+}
+function showHoverDetail(page: HoverPage, time: bigint, depth?: number): void {
+  const tip = tooltip.value
+  if (!tip) return
+  if (page.truncated) { tip.note = '当前位置重叠任务过多，仅显示聚合信息'; return }
+  const event = hoverEventAt(page.events, time, depth)
+  if (!event) { tip.note = '当前位置无活动任务'; return }
+  tip.note = `${tip.label} · ${tip.description}`
+  tip.label = event.name
+  tip.description = taskTimes(event)
+}
+function showHover(x: number, y: number): void {
+  const hit = hitAt(x, y)
+  if (!hit) { clearHover(); return }
+  hoverQuery.cancel()
+  const left = Math.max(0, Math.min(x + 14, width - 310)) + 'px'
+  const position = y < height / 2 ? { left, top: y + 12 + 'px' } : { left, bottom: height - y + 12 + 'px' }
+  const bin = hit.bin
+  const event = hit.event ?? bin?.event
+  if (event) {
+    tooltip.value = { position, label: hit.event?.name ?? bin?.name ?? '未知', description: taskTimes(event) }
+    return
+  }
+  if (!bin || !hit.row) return
+  const elapsed = bin.representativeFullDuration ?? bin.representativeDuration
+  tooltip.value = {
+    position, label: `聚合区间 · ${bin.count} 条记录`,
+    description: `代表算子：${bin.name ?? '未知'}${elapsed === undefined ? '' : ' · ' + formatTime(elapsed)}`,
+  }
+  const time = toTime(x)
+  const row = hit.row
+  if (hoverPage?.bin === bin && hoverPage.start <= time && time < hoverPage.end) {
+    showHoverDetail(hoverPage, time, row.eventDepth)
+    return
+  }
+  const source = store.displayedSources.find(item => item.source.metadata.id === row.sourceId)
+  if (!source || store.loading || store.zooming || store.panningViewport || verticalMotion.active) return
+  hoverQuery.schedule(async () => ({
+    page: await readHoverEvents(source, row, bin, time), time, depth: row.eventDepth,
+  }))
+}
 function pointerDown(event: PointerEvent): void {
   if (!store.displayedSources.length || ![0, 1, 2].includes(event.button)) return
   stopMotion()
@@ -398,7 +458,7 @@ function pointerDown(event: PointerEvent): void {
   if (!pan) store.clock.pause()
   if (gesture.kind === 'scrub') store.seek(gesture.origin)
   overlay.value?.setPointerCapture(event.pointerId)
-  tooltip.value = null
+  clearHover()
   event.preventDefault()
 }
 function pointerMove(event: PointerEvent): void {
@@ -416,8 +476,7 @@ function pointerMove(event: PointerEvent): void {
     }
     return
   }
-  const hit = hitAt(point.x, point.y)
-  tooltip.value = hit ? { left: Math.max(gutter, Math.min(point.x + 14, width - 285)), top: Math.max(ruler + 5, Math.min(point.y + 15, height - 64)), label: hit.event?.name ?? `聚合区间 · ${hit.bin!.count} 条记录`, description: hit.event ? `${formatTime(hit.event.start)} → ${formatTime(hit.event.end)} · ${formatTime(hit.event.end - hit.event.start)}` : `代表算子：${hit.bin!.name ?? '未知'} · 放大查看独立任务` } : null
+  showHover(point.x, point.y)
 }
 function pointerUp(event: PointerEvent): void {
   if (!gesture) return
@@ -442,7 +501,7 @@ function doubleClick(event: MouseEvent): void {
 }
 function wheel(event: WheelEvent): void {
   rememberPointer(Math.max(gutter, Math.min(width - 13, position(event).x)))
-  tooltip.value = null
+  clearHover()
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1
   if (event.ctrlKey || event.metaKey) {
     stopMotion()
@@ -543,6 +602,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  clearHover()
   stopMotion()
   store.stopZoom()
   store.setZoomPointer(null)
@@ -587,9 +647,11 @@ onBeforeUnmount(() => {
       <canvas ref="overlay" class="timeline-overlay" :class="{ panning }" :aria-busy="store.zooming || store.panningViewport" role="img" aria-label="轨道与任务时间轴。左键拖动框选，右键拖动平移，W 在鼠标处放大，S 在鼠标处缩小，A 向左平移，D 向右平移。点击事件定位到鼠标对应时间。" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp" @pointerleave="pointerLeave" @dblclick="doubleClick" @wheel.prevent="wheel" @contextmenu.prevent />
       <div ref="scroller" class="timeline-vertical-scroller" @scroll="scroll" @wheel.prevent="wheel" @pointerdown="stopMotion"><div :style="{ height: `${layout.totalHeight}px` }" /></div>
       <div v-if="querying" class="timeline-query-loading"><LoaderCircle :size="12" class="spin" />更新窗口</div>
-      <div v-if="tooltip && !gesture" class="canvas-tooltip timeline-tooltip" :style="{ left: `${tooltip.left}px`, top: `${tooltip.top}px` }"><strong>{{ tooltip.label }}</strong><span>{{ tooltip.description }}</span></div>
+      <div v-if="tooltip && !gesture" class="canvas-tooltip timeline-tooltip" :style="tooltip.position">
+        <strong>{{ tooltip.label }}</strong><span>{{ tooltip.description }}</span><small v-if="tooltip.note">{{ tooltip.note }}</small>
+      </div>
       <div v-if="!store.displayedSources.length && !store.loading" class="timeline-empty"><Focus :size="27" /><span>{{ store.sources.length ? '在左侧勾选要显示的文件' : '导入 trace，开始探索推理过程' }}</span></div>
     </div>
-    <div class="timeline-footer"><span><span class="tiny-dot" />{{ store.rows.length }} 条展示轨道 · {{ dense ? '放大查看独立任务' : '点击事件查看详情' }}</span><span>W / S 缩放<span class="footer-dot">·</span>A / D 平移<span class="footer-dot">·</span>右键 拖动<span class="footer-dot">·</span>左键 框选</span></div>
+    <div class="timeline-footer"><span><span class="tiny-dot" />{{ store.rows.length }} 条展示轨道 · {{ dense ? '悬停查看任务耗时' : '点击事件查看详情' }}</span><span>W / S 缩放<span class="footer-dot">·</span>A / D 平移<span class="footer-dot">·</span>右键 拖动<span class="footer-dot">·</span>左键 框选</span></div>
   </section>
 </template>

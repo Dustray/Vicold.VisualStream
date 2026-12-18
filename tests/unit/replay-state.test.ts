@@ -78,6 +78,21 @@ describe('replay state transitions', () => {
     expect(store.toast?.message).toContain('invalid second file')
   })
 
+  it('uses the selected task for looping only when there is no explicit selection', async () => {
+    await store.importFiles([new File(['one'], 'gpu0.trace')])
+    const sourceId = store.sources[0]!.source.metadata.id
+    await store.selectEvent({ ...event(1, 300n, 800n), sourceId })
+    store.toggleLoop()
+    expect(store.selection).toEqual({ start: 1300n, end: 1800n })
+    expect(store.looping).toBe(true)
+    store.toggleLoop()
+    store.setSelection({ start: 100n, end: 200n })
+    store.toggleLoop()
+    expect(store.selection).toEqual({ start: 100n, end: 200n })
+    store.clock.toggle()
+    expect(store.currentTime).toBe(100n)
+  })
+
   it('clips the loop and restores its clock state after removing a file that extends the bounds', async () => {
     storage.open.mockResolvedValueOnce(source()).mockResolvedValueOnce(source('gpu1.trace', 200_000_000n))
     await store.importFiles([new File(['one'], 'gpu0.trace'), new File(['two'], 'gpu1.trace')])

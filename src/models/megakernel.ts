@@ -89,9 +89,9 @@ class MegakernelDataSource implements ReplayDataSource {
     const bins = await this.source.activity({ start: range.start + shift, end: range.end + shift }, this.device.cus.map(cu => ({ id: cu.id, trackIds: [...new Set(cu.groups.flatMap(group => group.trackIds))] })), buckets, excludes)
     return bins.map(bin => ({ ...bin, start: bin.start - shift, end: bin.end - shift }))
   }
-  async search(text: string, limit = 100) {
+  async search(text: string, limit = 100, trackIds?: number[]) {
     const shift = this.source.metadata.start - this.offset
-    return (await this.source.search(text, limit)).map(event => this.mapEvent(event, shift)).filter((event): event is ReplayEvent => event !== null)
+    return (await this.source.search(text, limit, trackIds)).map(event => this.mapEvent(event, shift)).filter((event): event is ReplayEvent => event !== null)
   }
   async boundary(time: bigint, direction: -1 | 1) {
     const shift = this.source.metadata.start - this.offset

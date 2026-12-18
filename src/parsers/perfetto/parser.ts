@@ -1,3 +1,4 @@
+import { TraceAnalysis, type AnalysisQuery } from '../../engine/trace-analysis'
 import type { DensityBin, DensityQuery, EventQuery, ImportProgress, NameExcludes, ParsedTraceSource, RawSpan, SourceMetadata, SqlRow, TimeRange, TraceFileParser, TrackGroup } from '../../core/types'
 import type { TraceFileParserOpenOptions } from '../../core/types'
 import { queryDensity } from './density'
@@ -69,14 +70,38 @@ class PerfettoSource implements ParsedTraceSource {
     return buildTrackHierarchy(rows)
   }
   private endExpression(): string { return `(CASE WHEN dur < 0 THEN ${this.metadata.end} ELSE ts + dur END)` }
+  private trackFilter(trackIds?: number[]): string {
+    return trackIds ? ` AND track_id IN (${trackIds.length ? trackIds.map(value => Math.trunc(value)).join(',') : '-1'})` : ''
+  }
   private where(query: EventQuery): string {
-    const tracks = query.trackIds ? ` AND track_id IN (${query.trackIds.length ? query.trackIds.map(value => Math.trunc(value)).join(',') : '-1'})` : ''
+    const tracks = this.trackFilter(query.trackIds)
     return `ts < ${query.end} AND ${this.endExpression()} > ${query.start}${tracks}`
   }
   private span(row: SqlRow): RawSpan {
     const start = integer(row.ts)
     const length = integer(row.dur)
     return { id: number(row.id), trackId: number(row.track_id), name: text(row.name), depth: number(row.depth), argSetId: number(row.arg_set_id), start, end: length < 0n ? this.metadata.end : start + length, incomplete: length < 0n }
+  }
+  async analyze(query: AnalysisQuery) {
+    const analysis = new TraceAnalysis(query)
+    const tracks = query.groups?.flatMap(group => group.trackIds)
+    const filter = this.trackFilter(tracks)
+    const full = query.start <= this.metadata.start && query.end >= this.metadata.end
+    const pieces = [`SELECT track_id, name, ts, ${this.endExpression()} AS stop FROM slice
+      WHERE dur != 0${filter}${full ? '' : ' AND ' + this.where(query)}`]
+    // SQLite 的单个 MAX/MIN 聚合同时返回极值所在行的名称和另一端时间。
+    // 排除旧版人工标注，避免它们遮住真正的相邻任务。
+    if (tracks && !full) {
+      const tasks = `dur != 0${filter} AND NOT (name GLOB '[Ww][Aa][Ii][Tt][ :_]*' OR name GLOB '[Gg][Aa][Pp][ :_]*')`
+      if (query.start > this.metadata.start) pieces.push(`SELECT track_id, name, ts, MAX(ts + dur) AS stop FROM slice
+        WHERE ts < ${query.start} AND dur > 0 AND ts + dur <= ${query.start} AND ${tasks} GROUP BY track_id`)
+      if (query.end < this.metadata.end) pieces.push(`SELECT track_id, name, MIN(ts) AS ts, ${this.endExpression()} AS stop FROM slice
+        WHERE ts >= ${query.end} AND ${tasks} GROUP BY track_id`)
+    }
+    await this.engine.query(pieces.join(' UNION ALL ') + ' ORDER BY ts', cells => {
+      analysis.add(Number(cells[0]), String(cells[1] ?? ''), cells[2] as bigint, cells[3] as bigint)
+    })
+    return analysis.finish()
   }
   async events(query: EventQuery) {
     const limit = Math.min(250000, Math.max(1, query.limit ?? 50000))
@@ -93,9 +118,9 @@ class PerfettoSource implements ParsedTraceSource {
   }
   groupedStatistics(range: TimeRange, groups: TrackGroup[], excludes?: NameExcludes) { return queryGroupedStatistics(this.engine, range, groups, this.metadata.end, excludes) }
   activity(range: TimeRange, groups: TrackGroup[], buckets: number, excludes?: NameExcludes) { return queryActivity(this.engine, range, groups, buckets, this.metadata.end, excludes) }
-  async search(value: string, limit = 100) {
+  async search(value: string, limit = 100, trackIds?: number[]) {
     const literal = value.replaceAll("'", "''")
-    return (await this.engine.query(`SELECT id, track_id, name, ts, dur, depth, arg_set_id FROM slice WHERE INSTR(LOWER(name), LOWER('${literal}')) > 0 ORDER BY ts, id LIMIT ${Math.min(200, Math.max(1, Math.trunc(limit)))}`)).map(row => this.span(row))
+    return (await this.engine.query(`SELECT id, track_id, name, ts, dur, depth, arg_set_id FROM slice WHERE INSTR(LOWER(name), LOWER('${literal}')) > 0 ${this.trackFilter(trackIds)} ORDER BY ts, id LIMIT ${Math.min(200, Math.max(1, Math.trunc(limit)))}`)).map(row => this.span(row))
   }
   async args(argSetId: number) {
     const rows = await this.engine.query(`SELECT key, display_value FROM args WHERE arg_set_id = ${Math.trunc(argSetId)}`)

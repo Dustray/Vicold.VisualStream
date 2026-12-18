@@ -24,6 +24,9 @@ interface TimelineEntry {
   weight: number
 }
 
+const maxEntries = 12
+const maxWeight = 150000
+
 export class TimelineCache {
   private entries: TimelineEntry[] = []
   private generation = 0
@@ -31,6 +34,15 @@ export class TimelineCache {
   private pending: { request: TimelineRequest; offset: bigint; generation: number; promise: Promise<void> }[] = []
 
   clear(): void { this.retain([]) }
+
+  suspend(): void {
+    // 后台只保留一份轻量视口，丢弃跨层拼接结果，阻止未完成查询重新填充缓存。
+    this.generation++
+    this.pending = []
+    this.views = new WeakMap()
+    const latest = this.entries.at(-1)
+    this.entries = latest && latest.weight <= maxWeight / maxEntries ? [latest] : []
+  }
 
   retain(sources: ReplayDataSource[]): void {
     this.generation++
@@ -149,7 +161,7 @@ export class TimelineCache {
     this.entries.push({ source: request.source, offset, range, tracks, bucketWidth, requestedDensity: request.density, resolution: request.resolution, excludes: request.excludes, weight: events.length + bins.length + tracks.size })
     for (const trackId of tracks.keys()) this.views.get(request.source)?.delete(trackId)
     let weight = this.entries.reduce((total, entry) => total + entry.weight, 0)
-    while (this.entries.length > 1 && (this.entries.length > 12 || weight > 150000)) {
+    while (this.entries.length > 1 && (this.entries.length > maxEntries || weight > maxWeight)) {
       const removed = this.entries.shift()!
       weight -= removed.weight
       for (const trackId of removed.tracks.keys()) this.views.get(removed.source)?.delete(trackId)

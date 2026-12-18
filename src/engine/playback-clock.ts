@@ -24,7 +24,13 @@ export class PlaybackClock {
 
   snapshot(): ClockSnapshot { return { time: this.currentTime, playing: this.running, buffering: this.waiting, speed: this.rate } }
   configure(range: TimeRange): void { this.pause(); this.range = range; this.loopRange = null; this.seek(range.start) }
-  seek(time: bigint): void { this.currentTime = clampTime(time, this.range); this.reanchor(); this.emit() }
+  seek(time: bigint): void {
+    // 暂停时可以查看选区外的事件，播放时始终落在 [start, end) 内。
+    const loop = this.running ? this.loopRange : null
+    this.currentTime = loop && (time < loop.start || time >= loop.end) ? loop.start : clampTime(time, this.range)
+    this.reanchor()
+    this.emit()
+  }
   setSpeed(speed: number): void {
     if (!Number.isFinite(speed) || speed < 0.000001 || speed > 1000) throw new Error('播放速度应在 0.000001× 到 1000× 之间')
     this.advance(this.now())
@@ -32,7 +38,10 @@ export class PlaybackClock {
     this.reanchor()
     this.emit()
   }
-  setLoop(range: TimeRange | null): void { this.loopRange = range && range.end > range.start ? range : null }
+  setLoop(range: TimeRange | null): void {
+    this.loopRange = range && range.end > range.start ? range : null
+    if (this.running && this.loopRange) this.seek(this.currentTime)
+  }
   setBuffering(waiting: boolean): void {
     if (waiting === this.waiting) return
     this.advance(this.now())
@@ -41,10 +50,8 @@ export class PlaybackClock {
     this.emit()
   }
   play(): void {
-    if (this.currentTime >= this.range.end) this.seek(this.loopRange?.start ?? this.range.start)
     this.running = true
-    this.reanchor()
-    this.emit()
+    this.seek(this.currentTime >= this.range.end ? this.range.start : this.currentTime)
     this.schedule()
   }
   pause(): void {
