@@ -13,7 +13,7 @@ test('startup is empty and both file sections can collapse independently', async
   await expect(page.locator('.device-section')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '播放重放', exact: true })).toBeDisabled()
   await expect(page.locator('.speed-value')).toHaveText('0.0001×')
-  await expect(page.getByRole('checkbox', { name: '20s 演示' })).not.toBeChecked()
+  await expect(page.getByRole('checkbox', { name: '20s 演示' })).toHaveCount(0)
   await expect(page.getByText('内置真实样例', { exact: true })).toHaveCount(0)
   await expect(page.getByText('文件在浏览器内处理', { exact: true })).toHaveCount(0)
   await expect(page.locator('.sidebar-help')).toHaveCount(0)

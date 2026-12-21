@@ -47,7 +47,6 @@ function setupReplay() {
     utilizationScope: 'full' as 'full' | 'selection',
     utilizationSort: 'cu' as 'cu' | 'descending' | 'ascending',
     inspectorTab: 'details' as 'details' | 'range' | 'search',
-    demo: false,
     lastPreset: playbackSpeeds.indexOf(defaultPlaybackSpeed),
   })
   const selectedSourceIds = ref(new Set<string>())

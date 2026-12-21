@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlignHorizontalDistributeCenter, Anchor, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Crosshair, Expand, Focus, ListFilter, LoaderCircle, Minus, Plus, RotateCcw } from 'lucide-vue-next'
+import { AlignHorizontalDistributeCenter, Anchor, Bookmark, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Crosshair, Expand, Focus, ListFilter, LoaderCircle, Maximize2, Minimize2, Minus, Pause, Play, Plus, Repeat2, RotateCcw, SkipBack, SkipForward } from 'lucide-vue-next'
 import { duration, formatTime } from '../core/time'
 import { operatorColor as eventColor, operatorOpacity, resolvedTheme, themeColor } from '../core/theme'
 import type { ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
 import { useReplayStore } from '../stores/replay'
+import PlaybackSpeed from './PlaybackSpeed.vue'
 import { timelineBucketWidth, type TimelineRequest, type TimelineTrackData } from '../engine/timeline-cache'
 import { LatestQuery } from '../engine/latest-query'
 import { hoverEventAt, readHoverEvents } from '../engine/timeline-hover'
@@ -14,7 +15,12 @@ import { TimelineGeometryCache } from '../engine/timeline-geometry'
 import { TimelineDensityCache } from '../engine/timeline-density'
 import { TimelineLayout } from '../engine/timeline-layout'
 
+const props = defineProps<{ timelineMaximized: boolean }>()
+const emit = defineEmits<{ 'toggle-maximize': [] }>()
 const store = useReplayStore()
+function playbackBarDoubleClick(event: MouseEvent): void {
+  if (event.target instanceof Element && event.target.matches('.playback-bar, .playback-controls, .playback-options')) emit('toggle-maximize')
+}
 const viewportElement = ref<HTMLDivElement | null>(null)
 const background = ref<HTMLCanvasElement | null>(null)
 const overlay = ref<HTMLCanvasElement | null>(null)
@@ -828,7 +834,23 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="timeline" aria-label="推理重放时间轴">
-    <div class="timeline-heading"><div class="section-label"><span class="tiny-dot blue" />时间轴<span class="timeline-mode">{{ dense ? '密度聚合' : '原始区间' }}</span></div><div class="timeline-heading-actions"><button v-if="store.supportsCu && store.rankFilterGroups.length" ref="rankFilterTrigger" type="button" class="timeline-rank-trigger" :class="{ active: store.deviceFilterActive }" aria-label="筛选计算卡" aria-haspopup="dialog" :aria-expanded="rankMenuOpen" :title="store.rankFilterTitle" @click="toggleRankMenu"><ListFilter :size="13" /><span>{{ store.rankFilterLabel }}</span><ChevronDown :size="12" /></button><span>{{ formatTime(store.viewport.end - store.viewport.start) }} 可视范围</span><button class="icon-button" aria-label="缩小时间轴" :disabled="!store.displayedSources.length" title="缩小 · S" @click="store.zoom(2)"><Minus :size="14" /></button><button class="icon-button" aria-label="放大时间轴" :disabled="!store.displayedSources.length" title="放大 · W" @click="store.zoom(0.5)"><Plus :size="14" /></button><span class="toolbar-divider" /><button class="icon-button" aria-label="适配全部时间" :disabled="!store.displayedSources.length" title="适配全部时间 · F" @click="store.fit()"><Expand :size="14" /></button><button class="icon-button" aria-label="缩放到选区" :disabled="!store.displayedSources.length || !store.selection" title="缩放到选区 · Z" @click="store.zoomSelection()"><Focus :size="14" /></button><button class="icon-button" :class="{ selected: store.following }" aria-label="跟随播放头" :disabled="!store.displayedSources.length" :aria-pressed="store.following" title="跟随播放头" @click="store.following = !store.following"><Crosshair :size="14" /></button></div></div>
+    <div class="playback-bar timeline-toolbar" @dblclick="playbackBarDoubleClick">
+      <div class="playback-controls"><button class="icon-button" aria-label="回到起点" title="回到起点 · Home" :disabled="!store.displayedSources.length" @click="store.seek(store.bounds.start)"><RotateCcw :size="15" /></button><button class="icon-button" aria-label="前一个事件" title="前一个事件 · ←" :disabled="!store.displayedSources.length" @click="store.step(-1)"><SkipBack :size="15" /></button><button class="play-button" :aria-label="store.playing ? '暂停重放' : '播放重放'" :disabled="!store.displayedSources.length || store.loading" title="播放 / 暂停 · Space" @click="store.clock.toggle()"><LoaderCircle v-if="store.buffering" :size="17" class="spin" /><Pause v-else-if="store.playing" :size="17" fill="currentColor" /><Play v-else :size="17" fill="currentColor" /></button><button class="icon-button" aria-label="下一个事件" title="下一个事件 · →" :disabled="!store.displayedSources.length" @click="store.step(1)"><SkipForward :size="15" /></button><span class="toolbar-divider" /><div class="playback-time" data-testid="playback-time"><strong>{{ formatTime(store.currentTime) }}</strong><span>/ {{ store.displayedSources.length ? formatTime(duration(store.bounds)) : '—' }}</span></div></div>
+      <div class="playback-options"><PlaybackSpeed /><button class="icon-button" :class="{ selected: store.looping }" aria-label="循环选区" :aria-pressed="store.looping" title="循环选区" @click="store.toggleLoop()"><Repeat2 :size="16" /></button><span class="toolbar-divider" /><span class="play-state"><span class="tiny-dot" :class="{ green: store.playing, blue: store.buffering }" />{{ store.buffering ? '缓冲中' : store.playing ? '正在重放' : '已暂停' }}</span></div>
+      <div class="timeline-heading timeline-heading-actions">
+        <button v-if="store.supportsCu && store.rankFilterGroups.length" ref="rankFilterTrigger" type="button" class="timeline-rank-trigger" :class="{ active: store.deviceFilterActive }" aria-label="筛选计算卡" aria-haspopup="dialog" :aria-expanded="rankMenuOpen" :title="store.rankFilterTitle" @click="toggleRankMenu"><ListFilter :size="13" /><span>{{ store.rankFilterLabel }}</span><ChevronDown :size="12" /></button>
+        <span>{{ formatTime(store.viewport.end - store.viewport.start) }} 可视</span>
+        <button class="icon-button" aria-label="缩小时间轴" :disabled="!store.displayedSources.length" title="缩小 · S" @click="store.zoom(2)"><Minus :size="14" /></button>
+        <button class="icon-button" aria-label="放大时间轴" :disabled="!store.displayedSources.length" title="放大 · W" @click="store.zoom(0.5)"><Plus :size="14" /></button>
+        <span class="toolbar-divider" />
+        <button class="icon-button" aria-label="适配全部时间" :disabled="!store.displayedSources.length" title="适配全部时间 · F" @click="store.fit()"><Expand :size="14" /></button>
+        <button class="icon-button" aria-label="缩放到选区" :disabled="!store.displayedSources.length || !store.selection" title="缩放到选区 · Z" @click="store.zoomSelection()"><Focus :size="14" /></button>
+        <button class="icon-button" :class="{ selected: store.following }" aria-label="跟随播放头" :disabled="!store.displayedSources.length" :aria-pressed="store.following" title="跟随播放头" @click="store.following = !store.following"><Crosshair :size="14" /></button>
+        <span class="toolbar-divider" />
+        <button class="icon-button" aria-label="添加时间书签" title="添加书签 · B" :disabled="!store.displayedSources.length" @click="store.addBookmark()"><Bookmark :size="15" /></button>
+      </div>
+      <button class="icon-button maximize-timeline-button" :class="{ selected: props.timelineMaximized }" :title="props.timelineMaximized ? '还原时间轴面板' : '最大化时间轴面板'" :aria-label="props.timelineMaximized ? '还原时间轴面板' : '最大化时间轴面板'" :aria-pressed="props.timelineMaximized" aria-controls="replay-upper-panel" @click="emit('toggle-maximize')"><Minimize2 v-if="props.timelineMaximized" :size="16" /><Maximize2 v-else :size="16" /></button>
+    </div>
     <div class="timeline-overview-strip">
       <canvas ref="overviewCanvas" class="timeline-overview" height="34" role="img" :aria-label="`${store.overviewMetric === 'density' ? '全局任务密度' : '全局任务利用率'}与可视窗口，可拖动边缘缩放`" :aria-busy="store.overviewActivityLoading" @pointerdown="overviewDown" @pointermove="overviewMove" @pointerup="overviewUp" @pointercancel="overviewUp" @pointerleave="overviewHover = null" />
       <div class="timeline-overview-controls">
@@ -867,7 +889,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="!store.displayedSources.length && !store.loading" class="timeline-empty"><Focus :size="27" /><span>{{ store.sources.length ? '在左侧勾选要显示的文件' : '导入 trace，开始探索推理过程' }}</span></div>
     </div>
-    <div class="timeline-footer"><span><span class="tiny-dot" />{{ store.rows.length }} 条展示轨道</span><span>W / S 缩放<span class="footer-dot">·</span>A / D 平移<span class="footer-dot">·</span>右键 拖动<span class="footer-dot">·</span>左键 框选</span></div>
+    <div class="timeline-footer"><span><span class="tiny-dot" />{{ store.rows.length }} 条展示轨道<span class="footer-dot">·</span><span class="timeline-mode">{{ dense ? '密度聚合' : '原始区间' }}</span></span><span>W / S 缩放<span class="footer-dot">·</span>A / D 平移<span class="footer-dot">·</span>右键 拖动<span class="footer-dot">·</span>左键 框选</span></div>
     <Teleport to="body">
       <div v-if="rankMenuOpen" ref="rankMenuElement" class="rank-filter-panel" role="dialog" aria-label="计算卡 Rank 过滤" :style="rankFilterStyle" @contextmenu.prevent @pointerdown.stop>
         <div class="rank-filter-column rank-filter-files">

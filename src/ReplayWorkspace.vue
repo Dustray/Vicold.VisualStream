@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { FocusScope } from 'reka-ui'
-import { Activity, ChartNoAxesColumn, ArrowDownToLine, Bookmark, ChevronsDownUp, ChevronsUpDown, ChevronDown, ChevronRight, FolderOpen, Gauge, Grid2X2, Info, Layers3, LoaderCircle, Maximize2, Minimize2, Pause, Play, Plus, Repeat2, RotateCcw, Search, Settings2, SkipBack, SkipForward, Upload, Workflow, X } from 'lucide-vue-next'
+import { Activity, ChartNoAxesColumn, ArrowDownToLine, Bookmark, ChevronsDownUp, ChevronsUpDown, ChevronDown, ChevronRight, FolderOpen, Gauge, Grid2X2, Info, Layers3, LoaderCircle, Plus, Search, Settings2, Upload, Workflow, X } from 'lucide-vue-next'
 import Button from './components/ui/Button.vue'
 import CuGrid from './components/CuGrid.vue'
 import PerformancePanel from './components/PerformancePanel.vue'
 import CuUtilization from './components/CuUtilization.vue'
 import Inspector from './components/Inspector.vue'
 import Timeline from './components/Timeline.vue'
-import PlaybackSpeed from './components/PlaybackSpeed.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import WindowControls from './components/WindowControls.vue'
 import SessionFiles from './components/SessionFiles.vue'
@@ -137,9 +136,6 @@ function setUpperRatio(ratio: number): void {
   saveWorkspaceLayout(previousRatio)
 }
 function toggleTimelineMaximized(): void { setUpperRatio(timelineMaximized.value ? restoreUpperRatio.value : 0) }
-function playbackBarDoubleClick(event: MouseEvent): void {
-  if (event.target instanceof Element && event.target.matches('.playback-bar, .playback-controls, .playback-options')) toggleTimelineMaximized()
-}
 function resizeStart(event: PointerEvent): void {
   if (event.button !== 0) return
   resizing = true
@@ -301,9 +297,8 @@ onBeforeUnmount(() => { keyboardNavigation.cancel(); document.removeEventListene
             </section>
             <Inspector />
           </div>
-          <div class="workspace-resizer" role="separator" aria-label="调整视图与时间轴高度" aria-orientation="horizontal" aria-controls="replay-upper-panel" :aria-valuenow="upperRatio" :aria-valuetext="timelineMaximized ? '时间轴已最大化' : `上方视图高度 ${Math.round(upperRatio)}%`" :aria-valuemin="0" :aria-valuemax="72" tabindex="0" @pointerdown="resizeStart" @pointermove="resizeMove" @pointerup="resizeEnd" @pointercancel="resizeEnd" @lostpointercapture="resizeEnd" @keydown.up.prevent.stop="setUpperRatio(upperRatio - 3)" @keydown.down.prevent.stop="setUpperRatio(upperRatio + 3)" @keydown.home.prevent.stop="setUpperRatio(0)" @keydown.end.prevent.stop="setUpperRatio(72)" @keydown.enter.prevent.stop="toggleTimelineMaximized"><span /></div>
-          <div class="playback-bar" @dblclick="playbackBarDoubleClick"><div class="playback-controls"><button class="icon-button" aria-label="回到起点" title="回到起点 · Home" :disabled="!store.displayedSources.length" @click="store.seek(store.bounds.start)"><RotateCcw :size="15" /></button><button class="icon-button" aria-label="前一个事件" title="前一个事件 · ←" :disabled="!store.displayedSources.length" @click="store.step(-1)"><SkipBack :size="15" /></button><button class="play-button" :aria-label="store.playing ? '暂停重放' : '播放重放'" :disabled="!store.displayedSources.length || store.loading" title="播放 / 暂停 · Space" @click="store.clock.toggle()"><LoaderCircle v-if="store.buffering" :size="17" class="spin" /><Pause v-else-if="store.playing" :size="17" fill="currentColor" /><Play v-else :size="17" fill="currentColor" /></button><button class="icon-button" aria-label="下一个事件" title="下一个事件 · →" :disabled="!store.displayedSources.length" @click="store.step(1)"><SkipForward :size="15" /></button><span class="toolbar-divider" /><div class="playback-time" data-testid="playback-time"><strong>{{ formatTime(store.currentTime) }}</strong><span>/ {{ store.displayedSources.length ? formatTime(duration(store.bounds)) : '—' }}</span></div></div><div class="playback-options"><PlaybackSpeed /><button class="icon-button" :class="{ selected: store.looping }" aria-label="循环选区" :aria-pressed="store.looping" title="循环选区" @click="store.toggleLoop()"><Repeat2 :size="16" /></button><button class="icon-button" aria-label="添加时间书签" title="添加书签 · B" :disabled="!store.displayedSources.length" @click="store.addBookmark()"><Bookmark :size="15" /></button><span class="toolbar-divider" /><span class="play-state"><span class="tiny-dot" :class="{ green: store.playing, blue: store.buffering }" />{{ store.buffering ? '缓冲中' : store.playing ? '正在重放' : '已暂停' }}</span><button class="icon-button" :class="{ selected: timelineMaximized }" :title="timelineMaximized ? '还原时间轴面板' : '最大化时间轴面板'" :aria-label="timelineMaximized ? '还原时间轴面板' : '最大化时间轴面板'" :aria-pressed="timelineMaximized" aria-controls="replay-upper-panel" @click="toggleTimelineMaximized"><Minimize2 v-if="timelineMaximized" :size="16" /><Maximize2 v-else :size="16" /></button></div></div>
-          <Timeline />
+          <div class="workspace-resizer" role="separator" aria-label="调整视图与时间轴高度" aria-orientation="horizontal" aria-controls="replay-upper-panel" :aria-valuenow="upperRatio" :aria-valuetext="timelineMaximized ? '时间轴已最大化' : `上方视图高度 ${Math.round(upperRatio)}%`" :aria-valuemin="0" :aria-valuemax="72" tabindex="0" @pointerdown="resizeStart" @pointermove="resizeMove" @pointerup="resizeEnd" @pointercancel="resizeEnd" @lostpointercapture="resizeEnd" @keydown.up.prevent.stop="setUpperRatio(upperRatio - 3)" @keydown.down.prevent.stop="setUpperRatio(upperRatio + 3)" @keydown.home.prevent.stop="setUpperRatio(0)" @keydown.end.prevent.stop="setUpperRatio(72)" @keydown.enter.prevent.stop="toggleTimelineMaximized"></div>
+          <Timeline :timeline-maximized="timelineMaximized" @toggle-maximize="toggleTimelineMaximized" />
         </div>
       </main>
     </div>

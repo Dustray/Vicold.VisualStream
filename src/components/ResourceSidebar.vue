@@ -77,12 +77,10 @@ onBeforeUnmount(() => { observer?.disconnect(); window.removeEventListener('blur
     @keydown.home.prevent.stop="setWidth(minimumWidth)"
     @keydown.end.prevent.stop="setWidth(maximumWidth)"
     @keydown.enter.prevent.stop="setWidth(defaultWidth)"
-  ><span /></div>
+  ></div>
 </template>
 
 <style scoped>
-.sidebar-resizer { width: 6px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; cursor: col-resize; touch-action: none; background: var(--vs-surface-panel, #10151e); border-right: 1px solid var(--vs-border, #242d3d); }
-.sidebar-resizer span { width: 2px; height: 30px; border-radius: 2px; background: var(--vs-border-strong, #405575); pointer-events: none; }
-.sidebar-resizer:hover,.sidebar-resizer:focus-visible,.sidebar-resizer.dragging { background: var(--vs-surface-hover, #233857); }
-.sidebar-resizer:hover span,.sidebar-resizer:focus-visible span,.sidebar-resizer.dragging span { background: var(--vs-accent, #9abaff); }
+.sidebar-resizer { width: 6px; flex-shrink: 0; cursor: col-resize; touch-action: none; background: #22344e; background: color-mix(in srgb, var(--vs-accent, #9abaff) 24%, var(--vs-surface-panel, #111b29)); border-left: 1px solid #3c5578; border-left-color: color-mix(in srgb, var(--vs-accent, #9abaff) 42%, var(--vs-border-strong, #33475f)); border-right: 1px solid #3c5578; border-right-color: color-mix(in srgb, var(--vs-accent, #9abaff) 42%, var(--vs-border-strong, #33475f)); transition: background .15s; }
+.sidebar-resizer:hover,.sidebar-resizer:focus-visible,.sidebar-resizer.dragging { background: #2f4769; background: color-mix(in srgb, var(--vs-accent, #9abaff) 38%, var(--vs-surface-hover, #233857)); }
 </style>

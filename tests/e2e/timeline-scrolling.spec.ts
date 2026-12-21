@@ -176,7 +176,7 @@ test('panning on a zoomed timeline fetches the new edge before entering it', asy
   })
   await expect(overlay).toHaveAttribute('aria-busy', 'false')
   await expect(page.locator('.timeline-mode')).toHaveText('原始区间')
-  const rangeLabel = await page.locator('.timeline-heading-actions').getByText(/可视范围$/).innerText()
+  const rangeLabel = await page.locator('.timeline-heading-actions').getByText(/可视$/).innerText()
   const span = Number(rangeLabel.split(' ')[0]) * 1e6
   await page.waitForFunction(span => {
     const state = (window as unknown as { timelineQueries: QueryState }).timelineQueries

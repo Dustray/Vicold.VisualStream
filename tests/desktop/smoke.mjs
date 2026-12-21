@@ -107,12 +107,7 @@ try {
     await page.getByTestId('trace-input').setInputFiles(selectedTrace)
     await expect(page.locator('.sidebar-info')).toContainText('350,864', { timeout: 45000 })
     await expect(page.locator('.import-progress')).toHaveCount(0)
-    const demo = page.getByRole('checkbox', { name: '20s 演示' })
     const slider = page.getByRole('slider', { name: '重放速度' })
-    await expect(demo).not.toBeChecked()
-    await demo.check()
-    await expect(slider).toBeDisabled()
-    await demo.uncheck()
     await expect(slider).toBeEnabled()
     await expect(slider).toHaveAttribute('aria-valuetext', '0.0001×')
     await slider.fill('1')
@@ -227,7 +222,7 @@ try {
   await expect.poll(() => page.evaluate(() => globalThis.__TAURI_INTERNALS__.invoke('plugin:window|is_minimized', { label: 'main' }))).toBe(true)
   await page.evaluate(() => document.querySelector('.window-close').click()).catch(() => {})
   await expect.poll(() => app.exitCode, { timeout: 10000 }).not.toBeNull()
-  console.log(`Desktop ${replayOnly ? 'replay' : 'full'} smoke passed: ${replayOnly ? 'packaged parser, empty startup, window controls, playback, speed presets, demo mode, file selection, collapsing sections and persistent history' : 'native dialogs, unicode paths, project save and restore, window controls and persistent history'}. Artifacts: ${output}`)
+  console.log(`Desktop ${replayOnly ? 'replay' : 'full'} smoke passed: ${replayOnly ? 'packaged parser, empty startup, window controls, playback, speed presets, file selection, collapsing sections and persistent history' : 'native dialogs, unicode paths, project save and restore, window controls and persistent history'}. Artifacts: ${output}`)
 } catch (error) {
   if (page && !page.isClosed()) {
     console.error('Desktop state:', JSON.stringify(await page.evaluate(() => ({ toasts: globalThis.__desktopToasts, progress: document.querySelector('.import-progress')?.textContent, footer: document.querySelector('.app-footer')?.textContent })).catch(() => 'webview is navigating'), null, 2))
