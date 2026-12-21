@@ -155,7 +155,7 @@ const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monok
         <span><ChevronDown v-if="historyExpanded" :size="12" /><ChevronRight v-else :size="12" />历史文件</span>
       </button>
       <span class="count-badge">{{ store.historyFiles.length }}</span>
-      <button v-if="store.historyFiles.length" type="button" class="history-close-all" title="关闭全部历史文件" @click="openCloseAllConfirm">关闭全部</button>
+      <button v-if="store.historyFiles.length" type="button" class="history-close-all" title="移除全部历史文件" @click="openCloseAllConfirm">移除全部</button>
     </div>
     <div v-show="historyExpanded" id="history-file-list" class="sidebar-panel-body history-file-list">
       <div v-for="file in store.historyFiles" :key="file.fingerprint" class="history-entry">
@@ -168,12 +168,12 @@ const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monok
   </section>
   <Teleport to="body">
     <div v-if="closeAllConfirm" class="history-confirm-backdrop" @pointerdown.self="closeCloseAllConfirm">
-      <section class="history-confirm" role="dialog" aria-modal="true" aria-label="关闭全部历史文件">
-        <div class="history-confirm-heading"><Trash2 :size="16" /><h3>关闭全部历史文件？</h3></div>
+      <section class="history-confirm" role="dialog" aria-modal="true" aria-label="移除全部历史文件">
+        <div class="history-confirm-heading"><Trash2 :size="16" /><h3>移除全部历史文件？</h3></div>
         <p>将移除本机保存的 {{ store.historyFiles.length }} 个历史文件记录，不会关闭当前会话中已打开的文件。</p>
         <div class="history-confirm-actions">
           <button type="button" class="subtle-button" :disabled="clearingHistory" @click="closeCloseAllConfirm">取消</button>
-          <button type="button" class="history-confirm-danger" :disabled="clearingHistory" @click="confirmCloseAll">{{ clearingHistory ? '正在关闭…' : '关闭全部' }}</button>
+          <button type="button" class="history-confirm-danger" :disabled="clearingHistory" @click="confirmCloseAll">{{ clearingHistory ? '正在移除…' : '移除全部' }}</button>
         </div>
       </section>
     </div>

@@ -586,8 +586,8 @@ function setupReplay() {
   async function clearHistory(): Promise<void> {
     try {
       await history.clearAll()
-      notify('已关闭全部历史文件')
-    } catch (error) { notify(`无法关闭全部历史文件：${error instanceof Error ? error.message : String(error)}`, 'error') }
+      notify('已移除全部历史文件')
+    } catch (error) { notify(`无法移除全部历史文件：${error instanceof Error ? error.message : String(error)}`, 'error') }
   }
 
   watch([displayedSources, currentTime], ([models, time], [previousModels]) => {

@@ -186,3 +186,25 @@ test('timeline context menu creates a selection matching the right-clicked opera
   await expect(menu).toHaveCount(0)
   expect((await project(page)).selection).toEqual({ start: '0', end: '30000000' })
 })
+
+test('timeline context menu copies the right-clicked operator name', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => { (window as unknown as { copiedText: string }).copiedText = text } },
+    })
+  })
+  await page.goto('/')
+  await page.getByTestId('trace-input').setInputFiles([trace('copy-op.json', 25000, 30000)])
+  await expect(page.locator('.file-entry')).toHaveCount(1)
+  await expect(page.locator('.import-progress')).toHaveCount(0)
+  await expect(page.locator('.timeline-query-loading')).toHaveCount(0)
+  const box = (await page.locator('.timeline-overlay').boundingBox())!
+  await page.mouse.click(box.x + 170 + (box.width - 183) * 0.5, box.y + 31 + 2 * 29 + 14, { button: 'right' })
+  const menu = page.getByRole('menu', { name: 'copy-op.json 时间轴菜单' })
+  await expect(menu).toBeVisible()
+  await menu.getByRole('menuitem', { name: '复制算子名称' }).click()
+  await expect(menu).toHaveCount(0)
+  await expect(page.locator('.toast')).toContainText('已复制算子名称：copy-op.json')
+  expect(await page.evaluate(() => (window as unknown as { copiedText: string }).copiedText)).toBe('copy-op.json')
+})

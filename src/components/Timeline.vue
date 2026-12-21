@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlignHorizontalDistributeCenter, Anchor, ChevronDown, ChevronsDownUp, ChevronsUpDown, Crosshair, Expand, Focus, ListFilter, LoaderCircle, Minus, Plus, RotateCcw } from 'lucide-vue-next'
+import { AlignHorizontalDistributeCenter, Anchor, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Crosshair, Expand, Focus, ListFilter, LoaderCircle, Minus, Plus, RotateCcw } from 'lucide-vue-next'
 import { duration, formatTime } from '../core/time'
 import { operatorColor as eventColor, operatorOpacity, resolvedTheme, themeColor } from '../core/theme'
 import type { ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
@@ -26,7 +26,7 @@ const panning = ref(false)
 const scrollTop = ref(store.ui.timelineScrollTop)
 const tooltip = ref<{ position: { left: string; top?: string; bottom?: string }; label: string; description: string; note?: string } | null>(null)
 const overviewHover = ref<{ left: number; index: number } | null>(null)
-const contextMenu = ref<{ x: number; y: number; time: bigint; sourceId: string; target: { start?: bigint; end?: bigint; row?: TimelineRow; bin?: ReplayDensity } | null } | null>(null)
+const contextMenu = ref<{ x: number; y: number; time: bigint; sourceId: string; target: { name?: string; start?: bigint; end?: bigint; row?: TimelineRow; bin?: ReplayDensity } | null } | null>(null)
 const menuElement = ref<HTMLDivElement | null>(null)
 const rankMenuOpen = ref(false)
 const rankFilterTrigger = ref<HTMLButtonElement | null>(null)
@@ -63,7 +63,7 @@ const contextMenuStyle = computed(() => {
   const viewportWidth = viewportElement.value?.clientWidth ?? width
   const viewportHeight = viewportElement.value?.clientHeight ?? height
   const menuWidth = 248
-  const menuHeight = 190
+  const menuHeight = 226
   const left = Math.max(8, Math.min(viewportWidth - menuWidth - 8, menu.x))
   const top = menu.y + menuHeight > viewportHeight - 8 ? Math.max(8, menu.y - menuHeight) : menu.y
   return { left: `${left}px`, top: `${top}px` }
@@ -124,13 +124,19 @@ function openContextMenu(x: number, y: number): void {
   if (!row) return
   const hit = hitAt(x, y)
   const target = hit?.event
-    ? { start: hit.event.start, end: hit.event.end }
+    ? { name: hit.event.name, start: hit.event.start, end: hit.event.end }
     : hit?.bin
-      ? hit.bin.event
-        ? { start: hit.bin.event.start, end: hit.bin.event.end }
-        : hit.row ? { row: hit.row, bin: hit.bin } : null
+      ? { name: hit.bin.name, start: hit.bin.event?.start, end: hit.bin.event?.end, row: hit.row, bin: hit.bin }
       : null
   contextMenu.value = { x, y, time: toTime(x), sourceId: row.sourceId, target }
+}
+async function resolveBinEvent(row: TimelineRow | undefined, bin: ReplayDensity | undefined, time: bigint): Promise<ReplayEvent | undefined> {
+  if (!row || !bin) return undefined
+  const source = store.displayedSources.find(item => item.source.metadata.id === row.sourceId)
+  if (!source) return undefined
+  const page = await readHoverEvents(source, row, bin, time)
+  if (page.truncated) return undefined
+  return hoverEventAt(page.events, time, row.eventDepth)
 }
 async function createSelectionFromMenu(): Promise<void> {
   const menu = contextMenu.value
@@ -142,15 +148,36 @@ async function createSelectionFromMenu(): Promise<void> {
     store.setSelection({ start: target.start, end: target.end })
     return
   }
-  if (!target.row || !target.bin) return
-  const source = store.displayedSources.find(item => item.source.metadata.id === target.row!.sourceId)
-  if (!source) return
   try {
-    const page = await readHoverEvents(source, target.row, target.bin, menu.time)
-    if (page.truncated) return
-    const event = hoverEventAt(page.events, menu.time, target.row.eventDepth)
-    if (event) store.setSelection({ start: event.start, end: event.end })
+    const event = await resolveBinEvent(target.row, target.bin, menu.time)
+    if (event) { clearHover(); store.setSelection({ start: event.start, end: event.end }) }
   } catch (error) { store.notify(error instanceof Error ? error.message : String(error), 'error') }
+}
+async function copyOperatorNameFromMenu(): Promise<void> {
+  const menu = contextMenu.value
+  if (!menu?.target) return
+  const target = menu.target
+  contextMenu.value = null
+  try {
+    const event = target.name ? undefined : await resolveBinEvent(target.row, target.bin, menu.time)
+    const name = target.name ?? event?.name
+    if (!name) return
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(name)
+      else throw new Error('clipboard unavailable')
+    } catch {
+      const area = document.createElement('textarea')
+      area.value = name
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      const copied = document.execCommand('copy')
+      area.remove()
+      if (!copied) throw new Error('浏览器拒绝写入剪贴板')
+    }
+    store.notify(`已复制算子名称：${name}`)
+  } catch (error) { store.notify(`复制失败：${error instanceof Error ? error.message : String(error)}`, 'error') }
 }
 function setAnchorFromMenu(): void {
   const menu = contextMenu.value
@@ -828,6 +855,7 @@ onBeforeUnmount(() => {
       <div v-if="contextMenu && contextMenuState" ref="menuElement" class="timeline-context-menu" role="menu" :aria-label="`${contextMenuState.filename} 时间轴菜单`" :style="contextMenuStyle" @contextmenu.prevent @pointerdown.stop>
         <div class="timeline-context-menu-caption"><strong :title="contextMenuState.filename" :style="{ borderLeftColor: contextMenuState.color }">{{ contextMenuState.filename }}</strong><span>{{ formatTime(contextMenu.time, 2) }}</span></div>
         <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item" @click="createSelectionFromMenu"><Focus :size="14" /><span>以当前算子创建选区</span></button>
+        <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item" @click="copyOperatorNameFromMenu"><Copy :size="14" /><span>复制算子名称</span></button>
         <button v-if="contextMenuState.primary" type="button" role="menuitem" class="timeline-context-menu-item" @click="setAnchorFromMenu"><Anchor :size="14" /><span>设为锚定点</span><kbd v-if="store.anchor">当前 {{ formatTime(store.anchor.time, 2) }}</kbd></button>
         <button v-else type="button" role="menuitem" class="timeline-context-menu-item" :disabled="!contextMenuState.canAlign" :title="contextMenuState.canAlign ? '把当前文件在此时间点的内容对齐到锚定点' : '请先在任意文件上设置锚定点'" @click="alignFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>对齐锚定点</span><kbd v-if="store.anchor">{{ formatTime(store.anchor.time, 2) }}</kbd></button>
         <div class="timeline-context-menu-divider" />

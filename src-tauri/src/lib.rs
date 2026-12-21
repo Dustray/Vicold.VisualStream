@@ -13,6 +13,7 @@ use tauri::Manager;
 use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
 
+mod window_state;
 #[cfg(windows)]
 mod snap_layout;
 #[cfg(windows)]
@@ -132,6 +133,9 @@ pub fn run() {
             children: Mutex::new(HashMap::new()),
         })
         .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                window_state::initialize(app.handle(), &window);
+            }
             #[cfg(windows)]
             {
                 let splash = match startup_splash::show() {

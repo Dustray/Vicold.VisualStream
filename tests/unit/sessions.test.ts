@@ -135,7 +135,7 @@ describe('independent replay sessions', () => {
     expect(store.historyFiles).toHaveLength(0)
     expect(storage.files.size).toBe(0)
     expect(store.sources).toHaveLength(2)
-    expect(store.toast?.message).toContain('已关闭全部历史文件')
+    expect(store.toast?.message).toContain('已移除全部历史文件')
   })
 
   it('finishes a background import in its original session without stealing the active tab', async () => {
