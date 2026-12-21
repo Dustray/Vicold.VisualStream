@@ -15,6 +15,10 @@ test-results/
 .vite/
 *.tsbuildinfo
 
+# Large local trace fixtures (not distributed via Git)
+trace_demo/
+
+
 # Local configuration and replay sessions
 *.local
 .env
