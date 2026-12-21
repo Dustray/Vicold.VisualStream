@@ -36,8 +36,8 @@ function setupReplay() {
   const history = useFileHistoryStore()
   const { files: historyFiles, loading: historyLoading } = storeToRefs(history)
   const ui = reactive({
-    replayInfoExpanded: true,
-    bookmarksExpanded: true,
+    replayInfoExpanded: false,
+    bookmarksExpanded: false,
     sessionExpanded: true,
     historyExpanded: true,
     fileSplitRatio: null as number | null,

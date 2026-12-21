@@ -8,7 +8,7 @@ test('startup is empty and both file sections can collapse independently', async
   await page.goto('/')
   const session = page.getByRole('region', { name: '当前会话', exact: true })
   const history = page.getByRole('region', { name: '历史文件', exact: true })
-  await expect(history).toContainText('导入的文件会保存在本机')
+  await expect(history).toContainText('暂无历史文件')
   await expect(page.locator('.file-entry')).toHaveCount(0)
   await expect(page.locator('.device-section')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '播放重放', exact: true })).toBeDisabled()

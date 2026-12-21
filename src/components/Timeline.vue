@@ -809,7 +809,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="!store.displayedSources.length && !store.loading" class="timeline-empty"><Focus :size="27" /><span>{{ store.sources.length ? '在左侧勾选要显示的文件' : '导入 trace，开始探索推理过程' }}</span></div>
     </div>
-    <div class="timeline-footer"><span><span class="tiny-dot" />{{ store.rows.length }} 条展示轨道 · {{ dense ? '悬停查看任务耗时' : '点击事件查看详情' }}</span><span>W / S 缩放<span class="footer-dot">·</span>A / D 平移<span class="footer-dot">·</span>右键 拖动<span class="footer-dot">·</span>左键 框选</span></div>
+    <div class="timeline-footer"><span><span class="tiny-dot" />{{ store.rows.length }} 条展示轨道</span><span>W / S 缩放<span class="footer-dot">·</span>A / D 平移<span class="footer-dot">·</span>右键 拖动<span class="footer-dot">·</span>左键 框选</span></div>
     <Teleport to="body">
       <div v-if="rankMenuOpen" ref="rankMenuElement" class="rank-filter-panel" role="dialog" aria-label="计算卡 Rank 过滤" :style="rankFilterStyle" @contextmenu.prevent @pointerdown.stop>
         <div class="rank-filter-column rank-filter-files">

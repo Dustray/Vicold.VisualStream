@@ -106,7 +106,7 @@ const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monok
       <span><ChevronDown v-if="sessionExpanded" :size="12" /><ChevronRight v-else :size="12" />当前会话</span><span class="count-badge">{{ store.selectedSources.length }} / {{ store.sources.length }}</span>
     </button>
     <div v-show="sessionExpanded" id="session-file-list" class="sidebar-panel-body session-file-content">
-      <div v-if="store.sources.length" class="file-selection-actions"><button @click="store.selectAllSources(true)">全选</button><button @click="store.selectAllSources(false)">清空选择</button><span>勾选显示</span></div>
+      <div v-if="store.sources.length" class="file-selection-actions"><button @click="store.selectAllSources(true)">全选</button><button @click="store.selectAllSources(false)">清空选择</button></div>
       <div class="file-list">
         <div v-for="source in store.sources" :key="source.source.metadata.id" class="file-entry" :class="{ selected: store.selectedSourceIds.has(source.source.metadata.id) }" @click="store.focusSource(source.source.metadata.id)">
           <span class="file-source-bar" :style="{ background: store.sourceColor(source.source.metadata.id) }" :title="source.source.metadata.filename" aria-hidden="true" />
@@ -118,7 +118,7 @@ const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monok
           <div v-if="sourceDevices(source).length" class="file-resource-list"><div v-for="device in sourceDevices(source)" :key="device.id" class="file-resource"><span class="tree-line" /><Cpu :size="12" /><span>{{ device.label }}</span><span v-if="device.rank !== null" class="file-rank">Rank {{ device.rank }}</span><span>{{ device.cus.length }} CU</span></div></div>
           <div v-else class="file-resource"><span class="tree-line" /><Layers3 :size="12" /><span>原始轨道</span><span>{{ source.source.metadata.trackCount }} 条</span></div>
         </div>
-        <div v-if="!store.sources.length" class="sidebar-empty"><FolderOpen :size="24" /><p>将 trace 拖放到此处</p><span>或使用上方导入按钮</span></div>
+        <div v-if="!store.sources.length" class="sidebar-empty"><FolderOpen :size="24" /><p>将 trace 拖放到此处</p></div>
       </div>
     </div>
   </section>
@@ -160,10 +160,10 @@ const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monok
     <div v-show="historyExpanded" id="history-file-list" class="sidebar-panel-body history-file-list">
       <div v-for="file in store.historyFiles" :key="file.fingerprint" class="history-entry">
         <span class="history-source-bar" :style="{ background: store.sourceColorByFingerprint(file.fingerprint) ?? 'transparent' }" :title="store.sourceColorByFingerprint(file.fingerprint) ? file.filename : undefined" aria-hidden="true" />
-        <button class="history-file" :title="file.filename" :aria-label="`打开历史文件 ${file.filename}`" :disabled="store.loading" @click="store.openHistory(file.fingerprint)"><History :size="14" /><span><strong>{{ file.filename }}</strong><small>{{ formatBytes(file.bytes) }} · {{ historyModelLabel(file.computeModelId) }} · {{ inSession(file.fingerprint) ? '当前会话中' : '添加到当前会话' }}</small></span></button>
+        <button class="history-file" :title="file.filename" :aria-label="`打开历史文件 ${file.filename}`" :disabled="store.loading" @click="store.openHistory(file.fingerprint)"><History :size="14" /><span><strong>{{ file.filename }}</strong><small>{{ formatBytes(file.bytes) }} · {{ historyModelLabel(file.computeModelId) }}{{ inSession(file.fingerprint) ? ' · 当前会话中' : '' }}</small></span></button>
         <button class="file-remove" :aria-label="`从历史记录中移除 ${file.filename}`" @click="store.removeHistory(file.fingerprint)"><X :size="12" /></button>
       </div>
-      <p v-if="!store.historyFiles.length" class="history-empty">{{ store.historyLoading ? '正在读取历史文件…' : '导入的文件会保存在本机，方便再次打开。' }}</p>
+      <p v-if="!store.historyFiles.length" class="history-empty">{{ store.historyLoading ? '正在读取历史文件…' : '暂无历史文件' }}</p>
     </div>
   </section>
   <Teleport to="body">

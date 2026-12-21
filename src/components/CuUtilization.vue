@@ -75,8 +75,8 @@ onBeforeUnmount(() => query.cancel())
       <span class="utilization-period" :title="`${range.start} → ${range.end} ns`">{{ formatTime(range.start) }} → {{ formatTime(range.end) }}</span>
       <span v-if="loading" class="utilization-loading" role="status"><LoaderCircle :size="13" class="spin" />正在统计…</span>
     </div>
-    <div class="utilization-description"><Info :size="13" /><p>按任务记录估算：每个 CU 的活动时间并集 ÷ 统计时长。重叠任务只计一次，未记录任务的时段按无活动计；仅包含已记录 CU，不代表硬件计数器测得的计算单元忙碌率。</p></div>
-    <div v-if="!store.displayedSources.length" class="utilization-empty">{{ store.sources.length ? '在左侧勾选文件后查看 CU 利用率。' : '导入记录后即可查看 CU 利用率。' }}</div>
+    <div class="utilization-description" title="按任务记录估算：每个 CU 的活动时间并集 ÷ 统计时长。重叠任务只计一次，未记录任务的时段按无活动计；仅包含已记录 CU，不代表硬件计数器测得的计算单元忙碌率。"><Info :size="13" /><p>基于任务记录并集估算，非硬件计数器实测。</p></div>
+    <div v-if="!store.displayedSources.length" class="utilization-empty">暂无可统计的 CU。</div>
     <div v-else-if="error" class="utilization-error" role="alert"><p>利用率统计失败：{{ error }}</p><button class="subtle-button" @click="refresh">重新计算</button></div>
     <template v-else>
       <div class="utilization-summary">

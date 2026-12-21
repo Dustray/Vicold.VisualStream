@@ -74,6 +74,7 @@ test('closing settings preserves the replay selection and alignment opens sessio
   expect(after.selection).toEqual(before.selection)
   expect(after.viewport).toEqual(before.viewport)
   expect(after.time).toBe(before.time)
+  await page.getByRole('button', { name: '重放信息', exact: true }).click()
   await page.getByRole('button', { name: '配置时钟对齐', exact: true }).click()
   await expect(dialog.getByRole('tab', { name: '会话设置', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.screenshot({ path: '.local/screenshots/settings-session.png' })

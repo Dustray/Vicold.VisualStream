@@ -35,13 +35,21 @@ test('collapsed sidebar utilities stay at the bottom and release space to the cu
   await page.goto('/')
   const session = page.getByRole('region', { name: '当前会话', exact: true })
   const history = page.getByRole('region', { name: '历史文件', exact: true })
+  await expect(page.getByRole('button', { name: '重放信息', exact: true })).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('button', { name: '书签', exact: true })).toHaveAttribute('aria-expanded', 'false')
   const originalHeight = (await session.boundingBox())!.height
   await page.getByRole('button', { name: '重放信息', exact: true }).click()
-  await page.getByRole('button', { name: '时间书签', exact: true }).click()
+  await page.getByRole('button', { name: '书签', exact: true }).click()
+  await expect(page.locator('#replay-information')).toBeVisible()
+  await expect(page.locator('#time-bookmarks')).toBeVisible()
+  const expandedHeight = (await session.boundingBox())!.height
+  await page.getByRole('button', { name: '重放信息', exact: true }).click()
+  await page.getByRole('button', { name: '书签', exact: true }).click()
   await expect(page.locator('#replay-information')).toBeHidden()
   await expect(page.locator('#time-bookmarks')).toBeHidden()
   const enlargedHeight = (await session.boundingBox())!.height
-  expect(enlargedHeight).toBeGreaterThan(originalHeight + 120)
+  expect(originalHeight).toBeCloseTo(enlargedHeight, 0)
+  expect(enlargedHeight).toBeGreaterThan(expandedHeight + 120)
   const sidebar = (await page.locator('.sidebar').boundingBox())!
   const utilities = (await page.locator('.sidebar-utilities').boundingBox())!
   expect(sidebar.y + sidebar.height - utilities.y - utilities.height).toBeCloseTo(10, 0)
@@ -51,7 +59,7 @@ test('collapsed sidebar utilities stay at the bottom and release space to the cu
   await history.getByRole('button', { name: /历史文件/ }).click()
   expect((await history.boundingBox())!.height).toBeGreaterThan((await session.boundingBox())!.height + 100)
   await page.setViewportSize({ width: 1040, height: 640 })
-  for (const name of ['当前会话', '历史文件', '重放信息', '时间书签']) {
+  for (const name of ['当前会话', '历史文件', '重放信息', '书签']) {
     const heading = (await page.getByRole('button', { name: new RegExp(`^${name}`) }).boundingBox())!
     const bounds = (await page.locator('.sidebar').boundingBox())!
     expect(heading.y).toBeGreaterThanOrEqual(bounds.y)
@@ -63,8 +71,6 @@ test('collapsed sidebar utilities stay at the bottom and release space to the cu
 test('sidebar file lists scroll independently while section titles and bottom controls remain visible', async ({ page }) => {
   await openWorkspace(page, 'all')
   await page.setViewportSize({ width: 1040, height: 640 })
-  await page.getByRole('button', { name: '重放信息', exact: true }).click()
-  await page.getByRole('button', { name: '时间书签', exact: true }).click()
   const session = page.getByRole('region', { name: '当前会话', exact: true })
   const history = page.getByRole('region', { name: '历史文件', exact: true })
   await expect(history.locator('.history-entry')).toHaveCount(3)
@@ -85,7 +91,7 @@ test('sidebar file lists scroll independently while section titles and bottom co
   expect((await historyTitle.boundingBox())!.y).toBeCloseTo(historyPosition, 0)
   expect(await page.locator('.sidebar').evaluate(element => element.scrollTop)).toBe(0)
   await expect(page.getByRole('button', { name: '重放信息', exact: true })).toBeInViewport()
-  await expect(page.getByRole('button', { name: '时间书签', exact: true })).toBeInViewport()
+  await expect(page.getByRole('button', { name: '书签', exact: true })).toBeInViewport()
   await expect(session.getByRole('checkbox', { checked: true })).toHaveCount(3)
   await page.screenshot({ path: '.local/screenshots/sidebar-panels-compact.png' })
 })

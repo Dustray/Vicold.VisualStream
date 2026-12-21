@@ -46,15 +46,15 @@ function offsetChanged(sourceId: string, event: Event): void {
     </TabsList>
     <TabsContent value="appearance" class="settings-tab-content">
       <div class="settings-appearance-row">
-        <div><h3>界面主题</h3><p>选择工作台的界面配色</p></div>
+        <div><h3>界面主题</h3></div>
         <ThemeSelect />
       </div>
-      <p class="settings-description">主题选择会自动保存在当前设备。选择「跟随系统」后，界面会随系统的明亮或深暗模式切换。</p>
+      <p class="settings-description">主题选择会自动保存在当前设备。</p>
     </TabsContent>
     <TabsContent value="session" class="settings-tab-content">
       <template v-if="nativeAvailable">
         <div class="settings-appearance-row">
-          <div><h3>解析引擎</h3><p>选择 trace 的解析后端，导入新文件时生效</p></div>
+          <div><h3>解析引擎</h3><p>导入新文件时生效</p></div>
           <label class="theme-select" title="选择解析引擎，自动记住选择">
             <Cpu :size="14" />
             <select :value="enginePreference" aria-label="解析引擎" @change="onEngineChange">
@@ -64,7 +64,7 @@ function offsetChanged(sourceId: string, event: Event): void {
             </select>
           </label>
         </div>
-        <p class="settings-description">自动模式下，超过 400 MB 的文件自动使用原生引擎解析，其余文件使用浏览器 WASM 引擎。也可强制固定其中一种；原生引擎使用独立本地进程，不受浏览器约 2 GB 内存上限约束，每个导入来源对应一个本地进程，关闭来源后自动回收。</p>
+        <p class="settings-description" title="自动模式下，超过 400 MB 的文件自动使用原生引擎解析，其余文件使用浏览器 WASM 引擎。也可强制固定其中一种；原生引擎使用独立本地进程，不受浏览器约 2 GB 内存上限约束，每个导入来源对应一个本地进程，关闭来源后自动回收。">自动模式下，超过 400 MB 的文件使用原生引擎，其余使用 WASM。</p>
       </template>
       <div class="settings-grid">
         <label>计算模式<span>{{ store.computeModelLabel }} v1</span></label>
@@ -77,7 +77,7 @@ function offsetChanged(sourceId: string, event: Event): void {
       <div class="settings-input-row"><label>自定义速度（×）<input v-model="customSpeed" inputmode="decimal" placeholder="0.001 — 1000" @keydown.enter="applyCustomSpeed" /></label><Button variant="secondary" size="sm" @click="applyCustomSpeed">应用</Button></div>
       <div class="section-label">来源与时钟偏移</div>
       <div v-for="source in store.sources" :key="source.source.metadata.id" class="source-offset"><span :title="source.source.metadata.filename">{{ source.device ? `${source.device.label}${source.device.rank === null ? '' : ` · Rank ${source.device.rank}`}` : source.source.metadata.filename }}</span><label><input :value="Number(source.offset) / 1e6" type="number" step="0.001" :aria-label="`${source.device?.label ?? source.source.metadata.filename} 的时钟偏移`" @change="offsetChanged(source.source.metadata.id, $event)" /><span>ms</span></label></div>
-      <p v-if="!store.sources.length" class="settings-description">导入 trace 后，可在这里调整各来源的时钟偏移。</p>
+      <p v-if="!store.sources.length" class="settings-description">暂无来源。</p>
       <div class="notice"><ShieldCheck :size="15" />不同来源默认相对起点对齐。填写偏移不等于已经验证物理时钟同步；{{ store.supportsCu ? '设备与 rank 标签来自文件名提示。' : '默认模式按文件保留原始轨道。' }}</div>
       <div class="section-label">导入诊断</div>
       <p v-for="message in store.diagnostics" :key="message" class="diagnostic-item">{{ message }}</p>

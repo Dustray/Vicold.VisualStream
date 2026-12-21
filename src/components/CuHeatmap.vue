@@ -41,7 +41,7 @@ function point(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="axis"><span>{{ formatTime(range.start) }}</span><span>{{ hover || '悬停查看占比，点击定位' }}</span><span>{{ formatTime(range.end) }}</span></div>
+  <div class="axis"><span>{{ formatTime(range.start) }}</span><span>{{ hover }}</span><span>{{ formatTime(range.end) }}</span></div>
   <div class="map">
     <div class="ticks"><span v-for="i in Math.ceil(lanes.length / 8)" :key="i">CU {{ cus[(i - 1) * 8]!.index }}</span></div>
     <canvas ref="canvas" :width="heatColumns" :height="lanes.length" :style="{ height: lanes.length * 6 + 'px' }" :aria-label="bubbles ? '空泡占比热力图' : '活动占比热力图'" @mousemove="point" @mouseleave="hover = ''" @click="point" />

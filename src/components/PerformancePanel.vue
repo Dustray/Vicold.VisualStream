@@ -185,7 +185,7 @@ function jump(report: Report, row: Ranking) {
     <p v-else-if="loading || secondary.loading.value" role="status">正在统计任务区间…</p>
     <p v-else-if="!primary">请选择要分析的文件。</p>
     <template v-else-if="tab === 'load'">
-      <p>各卡活动率极差 {{ spread }} 个百分点 · 同一 CU 重叠只计一次，首尾未覆盖时间单列。</p>
+      <p title="同一 CU 重叠只计一次，首尾未覆盖时间单列。">各卡活动率极差 {{ spread }} 个百分点</p>
       <table><thead><tr><th>计算卡</th><th>CU</th><th>活动率</th><th>空泡率</th><th>未覆盖</th><th>累计空泡</th></tr></thead>
         <tbody><tr v-for="d in devices" :key="d.device.id">
           <td :title="d.report.source.source.metadata.filename" :style="{ borderLeftColor: store.sourceColor(d.report.source.source.metadata.id) }"><button @click="store.selectDeviceFilter(d.device.id)">{{ d.device.label }}</button></td>
@@ -195,7 +195,7 @@ function jump(report: Report, row: Ranking) {
       </table>
     </template>
     <template v-else-if="tab === 'heat'">
-      <p>每行一个 CU，颜色越亮占比越高。{{ bubbles ? '橙色表示相邻任务之间的空泡。' : '青色表示任务活动。' }}</p>
+      <p title="每行一个 CU，颜色越亮占比越高。">{{ bubbles ? '橙色表示相邻任务之间的空泡。' : '青色表示任务活动。' }}</p>
       <div v-for="d in devices" :key="d.device.id" class="heat" :style="{ borderLeftColor: store.sourceColor(d.report.source.source.metadata.id) }">
         <strong>{{ d.device.label }} · {{ d.report.source.source.metadata.filename }}</strong>
         <CuHeatmap :lanes="d.rows" :cus="d.device.cus" :range="d.report.range" :bubbles="bubbles" @locate="(id, period) => locate(d.report, period, id)" />
@@ -221,7 +221,7 @@ function jump(report: Report, row: Ranking) {
             <small>{{ formatTime(report.range.start) }} – {{ formatTime(report.range.end) }}</small>
           </div>
         </div>
-        <p>按累计耗时变化绝对值排序，点击耗时定位。{{ alignment ? '两侧窗口等宽，超出记录范围的时段无活动。' : '点击算子名按两侧最长区间起点对齐。' }}</p>
+        <p :title="`按累计耗时变化绝对值排序，点击耗时定位。${alignment ? '两侧窗口等宽，超出记录范围的时段无活动。' : '点击算子名按两侧最长区间起点对齐。'}`">按累计耗时变化绝对值排序</p>
         <table><thead><tr><th>算子</th><th>A 累计</th><th>B 累计</th><th>B − A</th><th>变化</th></tr></thead>
           <tbody><tr v-for="row in difference.slice(0, limit)" :key="row.name">
             <td :title="row.name"><button v-if="row.first && row.second" title="按最长区间起点对齐" @click="align(row.first, row.second)">{{ row.name }}</button><span v-else>{{ row.name }}</span></td>
@@ -235,9 +235,7 @@ function jump(report: Report, row: Ranking) {
       </template>
     </template>
     <template v-else>
-      <p v-if="tab === 'gaps'">同一 CU 合并重叠任务后，取相邻算子之间的空档。首尾不推断，无法区分同步等待与其他空闲。</p>
-      <p v-else>{{ store.supportsCu ? '仅统计 CU 任务，排除阶段轨道。' : '按原始区间统计。' }}累计时长包含并发和嵌套。</p>
-      <p>{{ summary(primary) }} · {{ ranking.rows.length }} 项 · 占比按全部累计耗时计算，点击最大值定位。</p>
+      <p :title="tab === 'gaps' ? '同一 CU 合并重叠任务后，取相邻算子之间的空档。首尾不推断，无法区分同步等待与其他空闲。占比按全部累计耗时计算，点击最大值定位。' : `${store.supportsCu ? '仅统计 CU 任务，排除阶段轨道。' : '按原始区间统计。'}累计时长包含并发和嵌套。占比按全部累计耗时计算，点击最大值定位。`">{{ summary(primary) }} · {{ ranking.rows.length }} 项</p>
       <table v-if="ranking.rows.length">
         <thead><tr><th>{{ tab === 'gaps' ? '前序 → 后继' : '算子' }}</th><th>次数</th><th>累计</th><th>平均</th><th>P95</th><th>最大</th><th>占比</th></tr></thead>
         <tbody><tr v-for="row in ranking.rows.slice(0, limit)" :key="row.name">
