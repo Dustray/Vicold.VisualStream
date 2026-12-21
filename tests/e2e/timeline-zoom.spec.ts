@@ -8,6 +8,49 @@ type ZoomState = {
   paints: { details: number; coarseCenter: number }[]
 }
 
+type DensityPaint = { left: number; right: number; exact: number }
+
+test('returning to full view uses the same density across a previously zoomed region', async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = window as typeof window & { densityPaint: DensityPaint }
+    state.densityPaint = { left: 0, right: 0, exact: 0 }
+    const clearRect = CanvasRenderingContext2D.prototype.clearRect
+    CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+      if (this.canvas.classList.contains('timeline-background')) state.densityPaint = { left: 0, right: 0, exact: 0 }
+      clearRect.apply(this, args)
+    }
+    const fillRect = CanvasRenderingContext2D.prototype.fillRect
+    CanvasRenderingContext2D.prototype.fillRect = function (x, y, width, height) {
+      if (this.canvas.classList.contains('timeline-background') && x >= 170 && y > 31 && height === 19) {
+        if (width >= 1) state.densityPaint.exact++
+        if (x < (this.canvas.clientWidth + 157) / 2) state.densityPaint.left++
+        else state.densityPaint.right++
+      }
+      fillRect.call(this, x, y, width, height)
+    }
+  })
+  const paints = () => page.evaluate(() => (window as typeof window & { densityPaint: DensityPaint }).densityPaint)
+  await page.goto('/')
+  const traceEvents = Array.from({ length: 24000 }, (_, index) => ({ ph: 'X', pid: 1, tid: 1, name: 'short', ts: index * 10, dur: 8 }))
+  await page.getByTestId('trace-input').setInputFiles({ name: 'uniform-zoom.perfetto.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ traceEvents })) })
+  await expect.poll(async () => (await paints()).right).toBeGreaterThan(100)
+  const initial = await paints()
+  const overlay = page.locator('.timeline-overlay')
+  await overlay.evaluate(element => {
+    const bounds = element.getBoundingClientRect()
+    for (let index = 0; index < 4; index++) element.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -500, clientX: bounds.x + 170 + (bounds.width - 183) * 0.8, clientY: bounds.y + 15, cancelable: true }))
+  })
+  await expect(overlay).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.timeline-mode')).toHaveText('原始区间')
+  await overlay.evaluate(element => {
+    const bounds = element.getBoundingClientRect()
+    for (let index = 0; index < 5; index++) element.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: 500, clientX: bounds.x + 170 + (bounds.width - 183) * 0.8, clientY: bounds.y + 15, cancelable: true }))
+  })
+  await expect(overlay).toHaveAttribute('aria-busy', 'false')
+  await expect(page.locator('.timeline-mode')).toHaveText('密度聚合')
+  await expect.poll(paints).toEqual(initial)
+})
+
 test('rapid wheel zoom fetches its destination early and keeps details across cache boundaries', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -69,7 +112,8 @@ test('rapid wheel zoom fetches its destination early and keeps details across ca
     const state = (window as typeof window & { zoomState: ZoomState }).zoomState
     state.queries = []
     const box = element.getBoundingClientRect()
-    for (let index = 0; index < 8; index++) element.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -500, clientX: box.x + 170 + (box.width - 183) / 2, clientY: box.y + 15, bubbles: true, cancelable: true }))
+    // Keep the later zoom-out in exact mode while it crosses the loaded detail range.
+    for (let index = 0; index < 9; index++) element.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -500, clientX: box.x + 170 + (box.width - 183) / 2, clientY: box.y + 15, bubbles: true, cancelable: true }))
   })
   await expect(page.locator('.timeline-mode')).toHaveText('原始区间')
   await expect(overlay).toHaveAttribute('aria-busy', 'false')

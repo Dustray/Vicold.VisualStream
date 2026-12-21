@@ -36,7 +36,7 @@ export interface SourceMetadata extends TimeRange {
   engineVersion: string
 }
 export interface EventQuery extends TimeRange { trackIds?: number[]; limit?: number }
-export interface DensityQuery extends EventQuery { buckets: number; byDepth?: boolean; excludes?: NameExcludes }
+export interface DensityQuery extends EventQuery { buckets: number; byDepth?: boolean; excludes?: NameExcludes; mipmap?: boolean }
 export interface ParsedTraceSource {
   readonly metadata: SourceMetadata
   analyze?(query: AnalysisQuery): Promise<Analysis>
@@ -47,7 +47,7 @@ export interface ParsedTraceSource {
   groupedStatistics(range: TimeRange, groups: TrackGroup[], excludes?: NameExcludes): Promise<GroupStatistics[]>
   activity(range: TimeRange, groups: TrackGroup[], buckets: number, excludes?: NameExcludes): Promise<ActivityBin[]>
   search(text: string, limit?: number, trackIds?: number[]): Promise<RawSpan[]>
-  boundary(time: bigint, direction: -1 | 1): Promise<bigint | null>
+  boundary(time: bigint, direction: -1 | 1, trackIds?: number[]): Promise<bigint | null>
   args(argSetId: number): Promise<Record<string, string>>
   close(): void
 }
@@ -94,7 +94,7 @@ export interface ReplayDataSource {
   cuStatistics(range: TimeRange, excludes?: NameExcludes): Promise<GroupStatistics[]>
   activity(range: TimeRange, buckets: number, excludes?: NameExcludes): Promise<ActivityBin[]>
   search(text: string, limit?: number, trackIds?: number[]): Promise<ReplayEvent[]>
-  boundary(time: bigint, direction: -1 | 1): Promise<bigint | null>
+  boundary(time: bigint, direction: -1 | 1, trackIds?: number[]): Promise<bigint | null>
 }
 export interface ComputeModelPlugin {
   readonly id: ComputeModelId
@@ -112,4 +112,5 @@ export interface ProjectSnapshot {
   selection: { start: string; end: string } | null
   loop: boolean
   bookmarks: { id: string; time: string; label: string }[]
+  anchor?: { fingerprint: string; time: string }
 }

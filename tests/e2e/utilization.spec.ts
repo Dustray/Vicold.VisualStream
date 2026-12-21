@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { openSettings, openWorkspace, importTraces } from './workspace'
+import { openSettings, openWorkspace, importTraces, selectRankFilter } from './workspace'
 
 async function ready(page: Page, count = '128,200'): Promise<void> {
   await expect(page.locator('.sidebar-info')).toContainText(count)
@@ -103,8 +103,7 @@ test('filters CU rows, active tasks and stages by card within one Monokernel tra
   await page.getByTestId('trace-input').setInputFiles({ name: 'multi.perfetto.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ traceEvents })) })
   const cards = page.locator('.device-section')
   await expect(cards).toHaveCount(2)
-  const filter = page.getByRole('combobox', { name: '筛选计算卡', exact: true })
-  await filter.selectOption({ index: 2 })
+  await selectRankFilter(page, 1)
   await expect(cards).toHaveCount(1)
   await expect(cards).toContainText('Rank 1')
   await page.getByRole('button', { name: '当前任务', exact: true }).click()
@@ -114,9 +113,9 @@ test('filters CU rows, active tasks and stages by card within one Monokernel tra
   await expect(tasks).toContainText('stage_1')
   await page.getByRole('button', { name: 'CU 利用率', exact: true }).click()
   expect(await verifyTotals(page, 1)).toBe(50)
-  await filter.selectOption({ index: 1 })
+  await selectRankFilter(page, 0)
   await expect(page.locator('.utilization-total')).toHaveText('100.00%')
-  await filter.selectOption({ label: '所有计算卡' })
+  await selectRankFilter(page, null)
   expect(await verifyTotals(page, 2)).toBe(75)
 })
 
@@ -133,12 +132,10 @@ test('real TP2 aggregates both cards, filters by device and recomputes offsets a
   await expect(panel.locator('.utilization-device')).toHaveCount(2)
   const ids = await panel.locator('tbody tr').evaluateAll(elements => elements.map(element => element.getAttribute('data-cu-id')))
   expect(new Set(ids).size).toBe(152)
-  const filter = page.getByRole('combobox', { name: '筛选计算卡' })
-  const device = await filter.locator('option').nth(1).getAttribute('value')
-  await filter.selectOption(device!)
+  await selectRankFilter(page, 0)
   await verifyTotals(page, 76)
   await expect(panel.locator('.utilization-device')).toHaveCount(0)
-  await filter.selectOption({ label: '所有计算卡' })
+  await selectRankFilter(page, null)
   expect(await verifyTotals(page, 152)).toBe(full)
 
   await openSettings(page, '会话设置')

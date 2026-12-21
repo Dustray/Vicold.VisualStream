@@ -22,6 +22,10 @@ import { trackRows } from '../engine/track-tree'
 import { TimelineCache } from '../engine/timeline-cache'
 
 const modes = new ComputeModelRegistry().register(new MegakernelModel()).register(new DefaultModel()).register(new MonokernelModel())
+// 文件色标：按来源顺序分配，避开算子语义色（wait/gap）与浅色主题的蓝色强调色；
+// 相邻色相跨度保持较大，避免相邻文件颜色接近。
+const sourceColorPalette = ['#f06a3a', '#8a6cff', '#e0b23a', '#35b57d', '#f04f86', '#c47a45', '#9fb83a', '#c964d8']
+const fallbackSourceColor = '#6b7a91'
 
 function setupReplay() {
   const sources = shallowRef<ReplayDataSource[]>([])
@@ -67,15 +71,20 @@ function setupReplay() {
   const spaceUsed = ref(false)
   const selectedEvent = shallowRef<ReplayEvent | null>(null)
   const selectedCuId = ref<string | null>(null)
-  const selectedDeviceId = ref<string | null>(null)
+  // 计算卡过滤：按设备 id 集合统一驱动上方视图、检索、统计与时间轴；空集合表示所有 Rank。
+  const selectedDeviceIds = ref<Set<string>>(new Set())
+  const deviceFilterActive = computed(() => selectedDeviceIds.value.size > 0)
   const eventArgs = ref<Record<string, string>>({})
   const activeEvents = shallowRef<ReplayEvent[]>([])
   const overview = shallowRef<ReplayDensity[]>([])
+  let initialOverviewPending = false
   const overviewMetric = ref<'density' | 'utilization'>('density')
   const overviewActivity = shallowRef<ActivityBin[]>([])
   const overviewActivityLoading = ref(false)
   const overviewActivityError = ref<string | null>(null)
   const bookmarks = ref<Bookmark[]>([])
+  // 多文件对齐锚点：记录在任意文件上选定的时间点，其余文件按该点整体偏移。
+  const anchor = ref<{ sourceId: string; time: bigint } | null>(null)
   const expandedGroups = ref(new Set<string>())
   const collapsedTracks = ref(new Set<string>())
   const searchText = ref('')
@@ -124,18 +133,44 @@ function setupReplay() {
   const totalEvents = computed(() => sources.value.reduce((result, source) => result + source.source.metadata.eventCount, 0))
   const selectedSources = computed(() => sources.value.filter(source => selectedSourceIds.value.has(source.source.metadata.id)))
   const sourceDevices = (source: ReplayDataSource) => source.devices ?? (source.device ? [source.device] : [])
-  const displayedSources = computed(() => selectedSources.value.filter(source => !selectedDeviceId.value || sourceDevices(source).some(device => device.id === selectedDeviceId.value)))
+  const displayedSources = computed(() => selectedSources.value.filter(source => !deviceFilterActive.value || sourceDevices(source).some(device => selectedDeviceIds.value.has(device.id))))
   const devices = computed(() => selectedSources.value.flatMap(sourceDevices))
   const cus = computed(() => devices.value.flatMap(device => device.cus))
-  const displayedDevices = computed(() => selectedDeviceId.value ? devices.value.filter(device => device.id === selectedDeviceId.value) : devices.value)
-  const activeTrackIds = computed(() => {
-    if (!selectedDeviceId.value) return
-    const device = displayedDevices.value[0]
-    if (!device) return
-    const tracks = device.cus.flatMap(cu => cu.groups.flatMap(group => group.trackIds))
-    for (const stage of device.stageTracks ?? []) tracks.push(stage.id)
-    return tracks
+  const displayedDevices = computed(() => deviceFilterActive.value ? devices.value.filter(device => selectedDeviceIds.value.has(device.id)) : devices.value)
+  const sourceColorMap = computed(() => new Map(sources.value.map((source, index) => [source.source.metadata.id, sourceColorPalette[index % sourceColorPalette.length]!])))
+  const sourceColorByFingerprintMap = computed(() => new Map(sources.value.map(source => [source.source.metadata.fingerprint, sourceColorMap.value.get(source.source.metadata.id)!])))
+  const deviceColorMap = computed(() => {
+    const map = new Map<string, string>()
+    for (const source of sources.value) {
+      const color = sourceColorMap.value.get(source.source.metadata.id)!
+      for (const device of sourceDevices(source)) map.set(device.id, color)
+    }
+    return map
   })
+  function sourceColor(sourceId: string): string { return sourceColorMap.value.get(sourceId) ?? fallbackSourceColor }
+  function sourceColorByFingerprint(fingerprint: string): string | undefined { return sourceColorByFingerprintMap.value.get(fingerprint) }
+  function deviceColor(deviceId: string): string { return deviceColorMap.value.get(deviceId) ?? fallbackSourceColor }
+  // 轨道 ID 仅在各自来源内唯一：逐文件 Rank 组合时必须按来源分别计算轨道过滤集合，
+  // 否则把不同文件的轨道 ID 合并后会误放开同 ID 的其他 Rank 轨道。
+  const activeTrackIdsBySource = computed<Map<string, number[]> | null>(() => {
+    if (!deviceFilterActive.value) return null
+    const result = new Map<string, number[]>()
+    for (const source of displayedSources.value) {
+      const tracks = new Set<number>()
+      for (const device of sourceDevices(source)) {
+        if (!selectedDeviceIds.value.has(device.id)) continue
+        for (const cu of device.cus) for (const group of cu.groups) for (const trackId of group.trackIds) tracks.add(trackId)
+        for (const stage of device.stageTracks ?? []) tracks.add(stage.id)
+      }
+      result.set(source.source.metadata.id, [...tracks])
+    }
+    return result
+  })
+  function trackIdsForSource(source: ReplayDataSource): number[] | undefined {
+    const groups = activeTrackIdsBySource.value
+    if (!groups) return undefined
+    return groups.get(source.source.metadata.id) ?? []
+  }
   // 资源矩阵设备折叠：单个设备切换；全部折叠 / 展开基于当前显示的设备集合。
   function toggleDeviceCompact(id: string): void {
     const next = new Set(compactDevices.value)
@@ -147,14 +182,73 @@ function setupReplay() {
     compactDevices.value = compact ? new Set(displayedDevices.value.map(device => device.id)) : new Set()
   }
   const totalTracks = computed(() => sources.value.reduce((total, source) => total + source.source.metadata.trackCount, 0))
-  // 时间轴 rank（计算卡）过滤：null = 全部；按 rank 号统一过滤，跨文件同 rank 的 per-CU 与 stage 行全部显示。
-  const timelineRankFilter = ref<number | null>(null)
-  // 下拉只展示一份 rank 列表，不受打开的文件数影响。
+  // 统一 Rank 过滤：默认 null 表示显示全部；选中某个 rank 时跨文件选中所有同 rank 设备。
   const timelineRankOptions = computed(() => {
     const ranks = new Set<number>()
     for (const device of devices.value) if (device.rank !== null) ranks.add(device.rank)
     return [...ranks].sort((left, right) => left - right)
   })
+  const unifiedRankFilter = computed<number | null>(() => {
+    if (!deviceFilterActive.value) return null
+    const selected = devices.value.filter(device => selectedDeviceIds.value.has(device.id))
+    if (!selected.length) return null
+    const rank = selected[0]!.rank
+    if (rank === null || selected.some(device => device.rank !== rank)) return null
+    const matching = devices.value.filter(device => device.rank === rank)
+    return matching.every(device => selectedDeviceIds.value.has(device.id)) ? rank : null
+  })
+  const timelineRankFilter = computed<number | null>({
+    get: () => unifiedRankFilter.value,
+    set: value => { if (value === null) clearRankFilter(); else selectRankFilter(value) },
+  })
+  // 右侧逐文件 Rank 列表：按已勾选文件分组，不受当前过滤结果影响，便于任意组合对比。
+  const rankFilterGroups = computed(() => selectedSources.value.flatMap(source => {
+    const list = sourceDevices(source)
+    if (!list.length) return []
+    return [{
+      sourceId: source.source.metadata.id,
+      filename: source.source.metadata.filename,
+      devices: list.map(device => ({
+        id: device.id,
+        rank: device.rank,
+        label: device.rank === null ? device.label : `Rank ${device.rank}`,
+        title: device.rank === null ? device.label : `${device.label} · Rank ${device.rank}`,
+      })),
+    }]
+  }))
+  const rankFilterLabel = computed(() => {
+    if (!deviceFilterActive.value) return '所有 Rank'
+    const unified = unifiedRankFilter.value
+    if (unified !== null) return `Rank ${unified}`
+    return `自定义 · ${selectedDeviceIds.value.size} 项`
+  })
+  const rankFilterTitle = computed(() => {
+    if (!deviceFilterActive.value) return '当前显示所有文件的全部 Rank；打开后可按统一 Rank 或逐文件选择'
+    if (unifiedRankFilter.value !== null) return `当前统一显示 Rank ${unifiedRankFilter.value}（所有包含该 Rank 的文件）`
+    const labels = selectedSources.value.flatMap(source => sourceDevices(source)
+      .filter(device => selectedDeviceIds.value.has(device.id))
+      .map(device => `${source.source.metadata.filename} · ${device.rank === null ? device.label : `Rank ${device.rank}`}`))
+    return `自定义 Rank 过滤：${labels.join('，')}`
+  })
+  function selectRankFilter(rank: number): void {
+    const ids = devices.value.filter(device => device.rank === rank).map(device => device.id)
+    if (!ids.length) return
+    selectedDeviceIds.value = new Set(ids)
+  }
+  function clearRankFilter(): void { selectedDeviceIds.value = new Set() }
+  function selectDeviceFilter(id: string): void {
+    selectedDeviceIds.value = devices.value.some(device => device.id === id) ? new Set([id]) : new Set()
+  }
+  function toggleDeviceFilter(id: string): void {
+    if (!devices.value.some(device => device.id === id)) return
+    const current = selectedDeviceIds.value
+    // 全量显示时点击某个 Rank 直接定位到该设备；已有筛选时切换加入/移除，支持跨文件自由组合。
+    if (!current.size) { selectedDeviceIds.value = new Set([id]); return }
+    const next = new Set(current)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    selectedDeviceIds.value = next
+  }
   const activeTrackCount = computed(() => new Set(activeEvents.value.map(event => `${event.sourceId}:${event.trackId}`)).size)
   const trackLabel = (sourceId: string, trackId: number) => trackCache.get(sourceId)?.find(track => track.id === trackId)?.name || `轨道 ${trackId}`
   const diagnostics = computed(() => [...new Set(sources.value.flatMap(source => source.diagnostics))])
@@ -168,7 +262,7 @@ function setupReplay() {
     if (!deviceList.length) return [{ id: `${source.source.metadata.id}/source`, kind: 'source' as const, label: source.source.metadata.filename, subtitle: 'Perfetto', sourceId: source.source.metadata.id, trackIds: [] }, ...trackRows(source.source.metadata.id, trackCache.get(source.source.metadata.id) ?? [], collapsedTracks.value)]
     const modeLabel = source.modelId === 'monokernel' ? 'Monokernel' : 'Megakernel'
     const result: TimelineRow[] = []
-    for (const device of timelineRankFilter.value === null ? deviceList : deviceList.filter(device => device.rank === timelineRankFilter.value)) {
+    for (const device of deviceFilterActive.value ? deviceList.filter(device => selectedDeviceIds.value.has(device.id)) : deviceList) {
       result.push({ id: device.id, kind: 'device', label: device.label, subtitle: device.rank === null ? modeLabel : `Rank ${device.rank}`, sourceId: source.source.metadata.id, trackIds: [] })
       // Monokernel device stages：rank 级阶段轨道（decode steps 嵌套 stage + grid），挂在设备行下方。
       if (source.modelId === 'monokernel' && device.stageTracks?.length) for (const stage of device.stageTracks) {
@@ -200,6 +294,7 @@ function setupReplay() {
     toastTimer = setTimeout(() => { toast.value = null }, kind === 'error' ? 12000 : 4500)
   }
   function reset(): void {
+    initialOverviewPending = false
     stopZoom()
     clock.pause()
     activeGeneration++
@@ -219,12 +314,13 @@ function setupReplay() {
     overviewActivityError.value = null
     selectedEvent.value = null
     selectedCuId.value = null
-    selectedDeviceId.value = null
+    selectedDeviceIds.value = new Set()
     timelineFocus.value = null
     eventArgs.value = {}
     selection.value = null
     ui.utilizationScope = 'full'
     bookmarks.value = []
+    anchor.value = null
     searchResults.value = []
     searchText.value = ''
     searchVersion++
@@ -281,7 +377,12 @@ function setupReplay() {
     // 计算模式默认记住上一次的选择；localStorage 不可用时保持 'default'。
     try {
       const saved = localStorage.getItem('visualstream.computeModel')
-      if (saved === 'default' || saved === 'megakernel' || saved === 'monokernel') computeModelId.value = saved
+      if (saved === 'default' || saved === 'megakernel' || saved === 'monokernel') {
+        computeModelId.value = saved
+        // 恢复上次计算模式时保持与 configureMode 一致的默认视图与总览指标。
+        activeView.value = saved === 'default' ? 'tasks' : 'resources'
+        overviewMetric.value = saved === 'default' ? 'density' : 'utilization'
+      }
     } catch {}
     try { await history.initialize() }
     catch { notify('无法读取本机历史文件，仍可直接导入记录。', 'error') }
@@ -294,7 +395,7 @@ function setupReplay() {
     overviewMetric.value = id === 'default' ? 'density' : 'utilization'
     expandedGroups.value = new Set()
     collapsedTracks.value = new Set()
-    timelineRankFilter.value = null
+    clearRankFilter()
     ui.timelineScrollTop = 0
     pendingProject.value = null
   }
@@ -328,7 +429,7 @@ function setupReplay() {
       overviewActivityError.value = null
       selectedEvent.value = null
       selectedCuId.value = null
-      selectedDeviceId.value = null
+      selectedDeviceIds.value = new Set()
       eventArgs.value = {}
       configureMode(id)
       sources.value = models
@@ -382,7 +483,7 @@ function setupReplay() {
         const source = await WorkerTraceSource.open(file, value => { if (generation === loadGeneration) progress.value = value }, controller.signal, sourceParserId.value, nativePort)
         if (generation !== loadGeneration) { source.close(); return }
         const existing = sources.value.find(existing => existing.source.metadata.fingerprint === source.metadata.fingerprint)
-        if (existing) { source.close(); selectedSourceIds.value.add(existing.source.metadata.id); selectedDeviceId.value = null; notify(`文件已在当前会话中：${file.name}`); continue }
+        if (existing) { source.close(); selectedSourceIds.value.add(existing.source.metadata.id); selectedDeviceIds.value = new Set(); notify(`文件已在当前会话中：${file.name}`); continue }
         openingSources.add(source)
         try {
           const model = await modes.get(computeModelId.value).build(source)
@@ -393,7 +494,7 @@ function setupReplay() {
           sources.value = [...sources.value, markRaw(model)]
           added = true
           selectedSourceIds.value.add(source.metadata.id)
-          selectedDeviceId.value = null
+          selectedDeviceIds.value = new Set()
           try {
             await history.remember(file, source.metadata.fingerprint, source.metadata.parserId, computeModelId.value)
           } catch { notify(`文件已导入，但无法保存到历史记录：${file.name}`, 'error') }
@@ -403,9 +504,9 @@ function setupReplay() {
       }
       if (!sources.value.length) return
       configureImported()
-      progress.value = { stage: '生成全局任务密度', fraction: 0.98 }
-      await refreshOverview()
-      if (generation !== loadGeneration) return
+      initialOverviewPending = true
+      overviewVersion++
+      overview.value = []
       if (pendingProject.value) applyPendingProject()
       else notify(`已载入 ${sources.value.length} 个来源 · ${supportsCu.value ? `${cus.value.length} 个 CU` : `${totalTracks.value} 条原始轨道`} · ${totalEvents.value.toLocaleString()} 个事件`)
     } catch (error) {
@@ -442,22 +543,22 @@ function setupReplay() {
     const source = sources.value.find(source => source.source.metadata.id === id)
     if (!source) return
     if (!selectedSourceIds.value.has(id)) { notify('请先勾选该文件，再定位到时间轴'); return }
-    if (!displayedSources.value.includes(source)) selectedDeviceId.value = null
+    if (!displayedSources.value.includes(source)) clearRankFilter()
     timelineFocus.value = { sourceId: id }
   }
   function toggleSource(id: string): void {
     if (selectedSourceIds.value.has(id)) selectedSourceIds.value.delete(id)
     else selectedSourceIds.value.add(id)
-    selectedDeviceId.value = null
+    selectedDeviceIds.value = new Set()
   }
   function selectAllSources(selected: boolean): void {
     selectedSourceIds.value = new Set(selected ? sources.value.map(source => source.source.metadata.id) : [])
-    selectedDeviceId.value = null
+    selectedDeviceIds.value = new Set()
   }
   async function openHistory(fingerprint: string): Promise<void> {
     if (disposed || loading.value) return
     const existing = sources.value.find(source => source.source.metadata.fingerprint === fingerprint)
-    if (existing) { selectedSourceIds.value.add(existing.source.metadata.id); selectedDeviceId.value = null; return }
+    if (existing) { selectedSourceIds.value.add(existing.source.metadata.id); selectedDeviceIds.value = new Set(); return }
     const history = historyFiles.value.find(file => file.fingerprint === fingerprint)
     if (!history) return
     const generation = ++loadGeneration
@@ -482,24 +583,33 @@ function setupReplay() {
       await history.remove(fingerprint)
     } catch (error) { notify(`无法移除历史文件：${error instanceof Error ? error.message : String(error)}`, 'error') }
   }
+  async function clearHistory(): Promise<void> {
+    try {
+      await history.clearAll()
+      notify('已关闭全部历史文件')
+    } catch (error) { notify(`无法关闭全部历史文件：${error instanceof Error ? error.message : String(error)}`, 'error') }
+  }
 
-  watch(displayedSources, () => {
-    activeGeneration++
-    activeTarget = null
-    activeCache = null
-    activeEvents.value = []
-    const visible = new Set(displayedSources.value.map(source => source.source.metadata.id))
-    if (selectedEvent.value && (!visible.has(selectedEvent.value.sourceId) || selectedDeviceId.value && selectedEvent.value.deviceId !== selectedDeviceId.value)) {
-      selectedEvent.value = null
-      eventArgs.value = {}
+  watch([displayedSources, currentTime], ([models, time], [previousModels]) => {
+    if (models !== previousModels) {
+      activeGeneration++
+      activeTarget = null
+      activeCache = null
+      activeEvents.value = []
+      const visible = new Set(models.map(source => source.source.metadata.id))
+      if (selectedEvent.value && (!visible.has(selectedEvent.value.sourceId) || (deviceFilterActive.value && (!selectedEvent.value.deviceId || !selectedDeviceIds.value.has(selectedEvent.value.deviceId))))) {
+        selectedEvent.value = null
+        eventArgs.value = {}
+      }
+      if (selectedCuId.value && !displayedDevices.value.some(device => device.cus.some(cu => cu.id === selectedCuId.value))) selectedCuId.value = null
+      if (!models.length) { clock.pause(); clock.setBuffering(false) }
     }
-    if (selectedCuId.value && !displayedDevices.value.some(device => device.cus.some(cu => cu.id === selectedCuId.value))) selectedCuId.value = null
-    if (!displayedSources.value.length) { clock.pause(); clock.setBuffering(false) }
-    else if (!loading.value) void refreshActive(currentTime.value, true)
+    void refreshActive(time)
   })
   watch(selectedSources, () => { if (!loading.value) void refreshOverview() })
 
   async function refreshOverview(): Promise<void> {
+    if (initialOverviewPending) return
     const version = ++overviewVersion
     try {
       const bins = (await Promise.all(selectedSources.value.map(source => source.density({ ...source.range, buckets: 180 })))).flat()
@@ -507,7 +617,7 @@ function setupReplay() {
     } catch (error) { if (version === overviewVersion) notify(String(error), 'error') }
   }
   async function refreshOverviewActivity(): Promise<void> {
-    if (!supportsCu.value || !selectedSources.value.length || overviewActivityLoading.value || loading.value) return
+    if (initialOverviewPending || !supportsCu.value || !selectedSources.value.length || overviewActivityLoading.value || loading.value) return
     const version = ++overviewActivityVersion
     const range = { ...bounds.value }
     const models = [...selectedSources.value]
@@ -522,7 +632,14 @@ function setupReplay() {
     } catch (error) { if (version === overviewActivityVersion) overviewActivityError.value = error instanceof Error ? error.message : String(error) }
     finally { if (version === overviewActivityVersion) overviewActivityLoading.value = false }
   }
-  watch([selectedSources, overviewMetric, loading, supportsCu], ([models], [previousModels]) => {
+  function loadInitialOverview(): void {
+    if (!initialOverviewPending || loading.value) return
+    initialOverviewPending = false
+    if (overviewMetric.value === 'utilization') void refreshOverviewActivity()
+    else void refreshOverview()
+  }
+
+  watch([selectedSources, overviewMetric, loading, supportsCu], ([models, metric], [previousModels, previousMetric]) => {
     if (models !== previousModels) {
       overviewActivityVersion++
       overviewActivity.value = []
@@ -531,18 +648,20 @@ function setupReplay() {
     }
     if (!supportsCu.value && overviewMetric.value !== 'density') overviewMetric.value = 'density'
     if (supportsCu.value && overviewMetric.value === 'utilization') void refreshOverviewActivity()
+    if (metric === 'density' && previousMetric === 'utilization' && !loading.value && !overview.value.length) void refreshOverview()
   })
   function removeSource(id: string): void {
     clock.pause()
     const time = currentTime.value
     const model = sources.value.find(source => source.source.metadata.id === id)
     model?.source.close()
+    if (anchor.value?.sourceId === id) anchor.value = null
     sources.value = sources.value.filter(source => source.source.metadata.id !== id)
     selectedSourceIds.value.delete(id)
     trackCache.delete(id)
     activeGeneration++
     activeCache = null
-    selectedDeviceId.value = null
+    selectedDeviceIds.value = new Set()
     selectedCuId.value = null
     selectedEvent.value = null
     eventArgs.value = {}
@@ -572,7 +691,7 @@ function setupReplay() {
         const version = activeVersion
         const width = duration(bounds.value) / 30n > 5_000_000n ? 5_000_000n : duration(bounds.value) / 30n || 1000n
         const range = fitRange({ start: target - width / 4n, end: target + width * 3n / 4n }, bounds.value)
-        const pages = await Promise.all(displayedSources.value.map(source => source.events({ ...range, trackIds: activeTrackIds.value, limit: 250000 }))).catch(error => { if (disposed || generation !== activeGeneration || version !== activeVersion) return null; throw error })
+        const pages = await Promise.all(displayedSources.value.map(source => source.events({ ...range, trackIds: trackIdsForSource(source), limit: 250000 }))).catch(error => { if (disposed || generation !== activeGeneration || version !== activeVersion) return null; throw error })
         if (!pages) continue
         if (disposed || generation !== activeGeneration || version !== activeVersion || activeTarget !== null) continue
         if (pages.some(page => page.truncated)) throw new Error('活动窗口超过 25 万事件，请使用更小的记录或后续原生解析后端。')
@@ -584,7 +703,6 @@ function setupReplay() {
   }
 
   watch(currentTime, time => {
-    void refreshActive(time)
     if (playing.value && following.value && !zooming.value && !panningViewport.value && (time < viewport.value.start || time > viewport.value.end - duration(viewport.value) / 10n)) {
       const span = duration(viewport.value)
       setViewport({ start: time - span / 5n, end: time + span * 4n / 5n })
@@ -702,10 +820,12 @@ function setupReplay() {
     const version = ++stepVersion
     const generation = loadGeneration
     const time = currentTime.value
-    const models = displayedSources.value.map(source => ({ source, offset: source.offset }))
-    const isCurrent = () => !disposed && version === stepVersion && generation === loadGeneration && !loading.value && !playing.value && time === currentTime.value && models.length === displayedSources.value.length && models.every(({ source, offset }, index) => source === displayedSources.value[index] && source.offset === offset)
+    const models = displayedSources.value.map(source => ({ source, offset: source.offset, trackIds: trackIdsForSource(source) }))
+    const isCurrent = () => !disposed && version === stepVersion && generation === loadGeneration && !loading.value && !playing.value && time === currentTime.value
+      && models.length === displayedSources.value.length && models.every(({ source, offset, trackIds }, index) =>
+        source === displayedSources.value[index] && source.offset === offset && trackIds === trackIdsForSource(source))
     try {
-      const values = (await Promise.all(models.map(({ source }) => source.boundary(time, direction)))).filter((value): value is bigint => value !== null)
+      const values = (await Promise.all(models.map(({ source, trackIds }) => source.boundary(time, direction, trackIds)))).filter((value): value is bigint => value !== null)
       if (!isCurrent()) return
       const next = values.reduce<bigint | null>((result, value) => result === null || (direction > 0 ? value < result : value > result) ? value : result, null)
       if (next !== null) seek(next)
@@ -737,25 +857,58 @@ function setupReplay() {
   }
   function addBookmark(): void { bookmarks.value = [...bookmarks.value, { id: crypto.randomUUID(), time: currentTime.value, label: `标记 ${bookmarks.value.length + 1}` }]; notify(`已标记 ${formatTime(currentTime.value)}`) }
   function removeBookmark(id: string): void { bookmarks.value = bookmarks.value.filter(bookmark => bookmark.id !== id) }
-  function setOffset(sourceId: string, value: bigint): void {
+  function refreshAfterOffsetChange(resetViewport = false): void {
+    initialOverviewPending = false
     clock.pause()
     const time = currentTime.value
-    const model = sources.value.find(source => source.source.metadata.id === sourceId)
-    if (!model) return
-    model.offset = value
     sources.value = [...sources.value]
-    activeGeneration++
-    activeCache = null
+    overview.value = []
     clock.configure(bounds.value)
     clock.seek(clampTime(time, bounds.value))
     looping.value = false
     setSelection(null)
     selectedEvent.value = null
     eventArgs.value = {}
-    fit()
-    void refreshOverview()
-    void refreshActive(currentTime.value, true)
+    // 手动偏移沿用适配全览；锚点对齐/重置只移动文件内容，保留当前缩放窗口，越出时间边界时由 setViewport 收敛。
+    if (resetViewport) fit()
+    else setViewport(viewport.value)
+  }
+  function setOffset(sourceId: string, value: bigint): void {
+    const model = sources.value.find(source => source.source.metadata.id === sourceId)
+    if (!model) return
+    if (anchor.value?.sourceId === sourceId) anchor.value = { sourceId, time: anchor.value.time + value - model.offset }
+    model.offset = value
+    refreshAfterOffsetChange(true)
     notify('已更新相对时钟偏移；对齐依据仍需人工验证')
+  }
+  function setAnchor(sourceId: string, time: bigint): boolean {
+    const model = sources.value.find(source => source.source.metadata.id === sourceId)
+    if (!model) return false
+    anchor.value = { sourceId, time }
+    notify(`已设为锚定点 · ${model.source.metadata.filename} · ${formatTime(time)}`)
+    return true
+  }
+  function alignToAnchor(sourceId: string, time: bigint): boolean {
+    const target = anchor.value
+    if (!target) { notify('请先在任意文件上设置锚定点', 'error'); return false }
+    const model = sources.value.find(source => source.source.metadata.id === sourceId)
+    if (!model) return false
+    if (sourceId === target.sourceId) { notify('当前文件是锚定点所在文件，无需对齐'); return false }
+    // 把当前文件中的 time 平移到锚定点：local = time - offset，新 offset = anchor - local。
+    const delta = target.time - time
+    model.offset += delta
+    refreshAfterOffsetChange()
+    const sign = delta > 0n ? '+' : delta < 0n ? '−' : ''
+    const amount = delta < 0n ? -delta : delta
+    notify(`已将 ${model.source.metadata.filename} 对齐到锚定点 · 偏移 ${sign}${formatTime(amount)}`)
+    return true
+  }
+  function resetAlignment(): void {
+    if (!anchor.value && !sources.value.some(source => source.offset !== 0n)) { notify('当前没有锚定点或时间线偏移'); return }
+    anchor.value = null
+    for (const source of sources.value) source.offset = 0n
+    refreshAfterOffsetChange()
+    notify('已删除锚定点并重置所有文件时间线')
   }
 
   watch([searchText, displayedSources], ([value]) => {
@@ -766,7 +919,7 @@ function setupReplay() {
     setTimeout(async () => {
       if (version !== searchVersion) return
       try {
-        const results = (await Promise.all(displayedSources.value.map(source => source.search(value.trim(), 100, activeTrackIds.value)))).flat().sort((left, right) => left.start < right.start ? -1 : 1)
+        const results = (await Promise.all(displayedSources.value.map(source => source.search(value.trim(), 100, trackIdsForSource(source))))).flat().sort((left, right) => left.start < right.start ? -1 : 1)
         if (version === searchVersion) searchResults.value = results.slice(0, 100)
       } catch (error) { if (version === searchVersion) notify(String(error), 'error') }
       finally { if (version === searchVersion) searching.value = false }
@@ -778,13 +931,14 @@ function setupReplay() {
     if (!range || !sources.length) { statisticsLoading.value = false; return }
     statisticsLoading.value = true
     statisticsQuery.schedule(async () => {
-      const results = await Promise.all(sources.map(source => source.statistics(activeTrackIds.value ? { ...range, trackIds: activeTrackIds.value } : range)))
+      const results = await Promise.all(sources.map(source => { const trackIds = trackIdsForSource(source); return source.statistics(trackIds ? { ...range, trackIds } : range) }))
       return { count: results.reduce((result, item) => result + item.count, 0), sumDuration: results.reduce((result, item) => result + item.sumDuration, 0n), unionDuration: results.length === 1 ? results[0]!.unionDuration : -1n }
     })
   }, { flush: 'sync' })
 
   function snapshot(): ProjectSnapshot {
-    return { version: 1, computeModel: { id: computeModelId.value, version: '1' }, sources: sources.value.map(model => ({ filename: model.source.metadata.filename, fingerprint: model.source.metadata.fingerprint, parser: { id: 'perfetto', version: '1' }, offset: model.offset.toString() })), visibleSources: selectedSources.value.map(source => source.source.metadata.fingerprint), time: currentTime.value.toString(), speed: speed.value, viewport: { start: viewport.value.start.toString(), end: viewport.value.end.toString() }, selection: selection.value ? { start: selection.value.start.toString(), end: selection.value.end.toString() } : null, loop: looping.value, bookmarks: bookmarks.value.map(bookmark => ({ ...bookmark, time: bookmark.time.toString() })) }
+    const anchorModel = anchor.value ? sources.value.find(model => model.source.metadata.id === anchor.value!.sourceId) : undefined
+    return { version: 1, computeModel: { id: computeModelId.value, version: '1' }, sources: sources.value.map(model => ({ filename: model.source.metadata.filename, fingerprint: model.source.metadata.fingerprint, parser: { id: 'perfetto', version: '1' }, offset: model.offset.toString() })), visibleSources: selectedSources.value.map(source => source.source.metadata.fingerprint), time: currentTime.value.toString(), speed: speed.value, viewport: { start: viewport.value.start.toString(), end: viewport.value.end.toString() }, selection: selection.value ? { start: selection.value.start.toString(), end: selection.value.end.toString() } : null, loop: looping.value, bookmarks: bookmarks.value.map(bookmark => ({ ...bookmark, time: bookmark.time.toString() })), ...(anchor.value && anchorModel ? { anchor: { fingerprint: anchorModel.source.metadata.fingerprint, time: anchor.value.time.toString() } } : {}) }
   }
   async function saveProject(): Promise<void> {
     if (!sources.value.length) return
@@ -816,7 +970,7 @@ function setupReplay() {
     if (!project) return
     if (!project.sources.every(expected => sources.value.some(model => model.source.metadata.fingerprint === expected.fingerprint))) { notify('项目仍缺少匹配指纹的源文件，请继续导入。'); return }
     const fingerprints = new Set(project.sources.map(source => source.fingerprint))
-    selectedDeviceId.value = null
+    selectedDeviceIds.value = new Set()
     selectedCuId.value = null
     selectedEvent.value = null
     eventArgs.value = {}
@@ -834,6 +988,8 @@ function setupReplay() {
     looping.value = project.loop && !!selection.value
     clock.setLoop(looping.value ? selection.value : null)
     bookmarks.value = project.bookmarks.map(bookmark => ({ ...bookmark, time: BigInt(bookmark.time) }))
+    const anchorModel = project.anchor ? sources.value.find(model => model.source.metadata.fingerprint === project.anchor!.fingerprint) : undefined
+    anchor.value = project.anchor && anchorModel ? { sourceId: anchorModel.source.metadata.id, time: BigInt(project.anchor.time) } : null
     seek(BigInt(project.time))
     void refreshOverview()
     void refreshActive(currentTime.value, true)
@@ -841,7 +997,7 @@ function setupReplay() {
     notify('项目布局、书签、时钟偏移与播放位置已恢复')
   }
 
-  return { timelineCache, releaseViewCache, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, selectedDeviceId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, setOffset, notify, saveProject, restoreProject }
+  return { timelineCache, loadInitialOverview, releaseViewCache, sourceColor, sourceColorByFingerprint, deviceColor, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, rankFilterGroups, rankFilterLabel, rankFilterTitle, selectedDeviceIds, deviceFilterActive, selectRankFilter, clearRankFilter, selectDeviceFilter, toggleDeviceFilter, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, anchor, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, clearHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, setOffset, setAnchor, alignToAnchor, resetAlignment, notify, saveProject, restoreProject }
 }
 
 export function createReplayStore(id: string, pinia?: Pinia) { return defineStore(`replay:${id}`, setupReplay)(pinia) }

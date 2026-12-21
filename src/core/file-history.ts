@@ -41,3 +41,7 @@ export async function readHistoryFile(fingerprint: string): Promise<File | null>
 export async function forgetFile(fingerprint: string): Promise<void> {
   await fileRequest('readwrite', store => store.delete(fingerprint))
 }
+
+export async function forgetAllFiles(): Promise<void> {
+  await fileRequest('readwrite', store => store.clear())
+}

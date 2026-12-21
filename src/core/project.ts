@@ -13,6 +13,7 @@ export function parseProject(text: string): ProjectSnapshot {
   if (!Array.isArray(value.bookmarks) || value.bookmarks.length > 1000 || value.bookmarks.some(bookmark => typeof bookmark.id !== 'string' || typeof bookmark.label !== 'string' || !timestamp(bookmark.time))) throw new Error('项目书签无效')
   if (typeof value.loop !== 'boolean') throw new Error('项目循环配置无效')
   if (value.visibleSources !== undefined && (!Array.isArray(value.visibleSources) || value.visibleSources.some(fingerprint => !value.sources.some(source => source.fingerprint === fingerprint)))) throw new Error('项目文件显示配置无效')
+  if (value.anchor !== undefined && (!value.anchor || typeof value.anchor.fingerprint !== 'string' || !value.sources.some(source => source.fingerprint === value.anchor!.fingerprint) || !timestamp(value.anchor.time))) throw new Error('项目对齐锚点无效')
   return value
 }
 

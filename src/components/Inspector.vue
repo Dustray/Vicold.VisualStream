@@ -29,20 +29,20 @@ function locate(): void {
     <div class="inspector-scroll">
       <template v-if="tab === 'details'">
         <template v-if="store.selectedEvent">
-          <div class="inspector-heading"><Layers3 :size="16" /><h3>选中事件</h3><button type="button" class="icon-button" aria-label="取消选中事件" title="取消选中事件" @click="store.selectedEvent = null; store.eventArgs = {}"><X :size="14" /></button></div><div class="event-title"><span class="event-dot" :style="{ background: eventColor(store.selectedEvent.name) }" /><h3>{{ store.selectedEvent.name }}</h3></div>
+          <div class="inspector-heading"><Layers3 :size="16" /><h3>选中事件</h3><button type="button" class="icon-button" aria-label="取消选中事件" title="取消选中事件" @click="store.selectedEvent = null; store.eventArgs = {}"><X :size="14" /></button></div><div class="event-title" :style="{ borderLeftColor: store.sourceColor(store.selectedEvent.sourceId) }"><span class="event-dot" :style="{ background: eventColor(store.selectedEvent.name) }" /><h3>{{ store.selectedEvent.name }}</h3></div>
           <div class="event-tags"><span>原始事件</span><template v-if="store.supportsCu"><span>CU {{ cu?.index }}</span><span>group_{{ cu?.groups.find(group => group.id === store.selectedEvent?.groupId)?.index ?? 0 }}</span></template><span v-else>轨道 #{{ store.selectedEvent.trackId }}</span></div>
           <button class="locate-button" @click="locate"><Crosshair :size="13" />定位到此事件<ArrowUpRight :size="13" /></button>
           <dl class="detail-list"><div><dt>开始时间</dt><dd>{{ formatTime(store.selectedEvent.start) }}</dd></div><div><dt>结束时间</dt><dd>{{ formatTime(store.selectedEvent.end) }}</dd></div><div><dt>持续时间</dt><dd class="text-accent">{{ formatTime(store.selectedEvent.end - store.selectedEvent.start) }}</dd></div><div><dt>{{ store.supportsCu ? '计算卡' : '来源文件' }}</dt><dd>{{ store.supportsCu ? (eventDevice?.label ?? eventSource?.device?.label) : eventSource?.source.metadata.filename }}</dd></div><div><dt>原始轨道</dt><dd>#{{ store.selectedEvent.trackId }}</dd></div><div><dt>记录 ID</dt><dd>#{{ store.selectedEvent.id }}</dd></div></dl>
           <div v-if="store.selectedEvent.incomplete" class="notice warning"><Info :size="14" />此区间未闭合，显示到记录结束。</div>
           <div class="section-label"><Braces :size="13" />记录属性</div><dl v-if="Object.keys(store.eventArgs).length" class="detail-list"><div v-for="(value, key) in store.eventArgs" :key="key"><dt>{{ key }}</dt><dd>{{ value }}</dd></div></dl><p v-else class="muted-description">此事件没有额外属性。算子与模型层映射尚未提供。</p>
-          <div class="source-footnote">{{ eventSource?.source.metadata.filename }}</div>
+          <div class="source-footnote" :style="{ borderLeftColor: store.sourceColor(store.selectedEvent.sourceId) }">{{ eventSource?.source.metadata.filename }}</div>
         </template>
         <template v-else>
           <div class="inspector-heading"><Activity :size="16" /><h3>{{ cu ? `CU ${cu.index}` : '当前位置' }}</h3><span class="live-badge">{{ store.buffering ? '缓冲' : store.playing ? '重放中' : '已暂停' }}</span></div>
           <div class="time-hero">{{ formatTime(store.currentTime) }}</div>
           <div class="summary-grid"><div><strong>{{ store.supportsCu ? store.activeByCu.size : store.activeTrackCount }}</strong><span>{{ store.supportsCu ? '有记录任务的 CU' : '有事件的轨道' }}</span></div><div><strong>{{ store.activeEvents.length }}</strong><span>活动任务</span></div></div>
           <div class="section-label"><Layers3 :size="13" />{{ cu ? '此 CU 的当前任务' : '当前活动任务' }}</div>
-          <div class="live-task-list"><button v-for="event in (cu ? store.activeByCu.get(cu.id) ?? [] : store.activeEvents).slice(0, 7)" :key="`${event.sourceId}-${event.id}`" @click="store.selectEvent(event)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span>{{ event.name }}</span><ChevronRight :size="12" /></button><p v-if="!(cu ? store.activeByCu.get(cu.id)?.length : store.activeEvents.length)" class="muted-description">当前位置没有记录任务。</p></div>
+          <div class="live-task-list"><button v-for="event in (cu ? store.activeByCu.get(cu.id) ?? [] : store.activeEvents).slice(0, 7)" :key="`${event.sourceId}-${event.id}`" :style="{ borderLeftColor: store.sourceColor(event.sourceId) }" @click="store.selectEvent(event)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span>{{ event.name }}</span><ChevronRight :size="12" /></button><p v-if="!(cu ? store.activeByCu.get(cu.id)?.length : store.activeEvents.length)" class="muted-description">当前位置没有记录任务。</p></div>
           <div class="section-label">采集能力</div><dl class="detail-list"><div><dt>{{ store.supportsCu ? '资源层级' : '轨道层级' }}</dt><dd>{{ store.supportsCu ? 'CU → Group' : '文件 → 原始轨道' }}</dd></div><div><dt>任务区间</dt><dd class="text-green">已记录</dd></div><template v-if="store.supportsCu"><div><dt>硬件利用率</dt><dd>未采集</dd></div><div><dt>算子映射</dt><dd>未提供</dd></div></template></dl><div class="notice"><Info :size="14" />{{ store.supportsCu ? '任务活动来自 trace，不代表实测算力利用率。' : '默认模式保留原始事件和轨道层级，不推断计算资源。' }}</div>
         </template>
       </template>
@@ -53,7 +53,7 @@ function locate(): void {
       </template>
       <template v-else>
         <div class="eyebrow">事件搜索</div><p class="muted-description">{{ store.searching ? '正在查询原始记录…' : store.searchText.trim() ? `找到 ${store.searchResults.length} 条记录，最多展示 100 条。` : '使用工作区顶部的搜索框查找任务。' }}</p>
-        <button v-for="event in store.searchResults" :key="`${event.sourceId}-${event.id}`" class="search-result" @click="store.selectEvent(event); store.seek(event.start)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span><strong>{{ event.name }}</strong><small>{{ formatTime(event.start) }} · {{ formatTime(event.end - event.start) }}</small></span><ArrowUpRight :size="13" /></button>
+        <button v-for="event in store.searchResults" :key="`${event.sourceId}-${event.id}`" class="search-result" :style="{ borderLeftColor: store.sourceColor(event.sourceId) }" @click="store.selectEvent(event); store.seek(event.start)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span><strong>{{ event.name }}</strong><small>{{ formatTime(event.start) }} · {{ formatTime(event.end - event.start) }}</small></span><ArrowUpRight :size="13" /></button>
       </template>
     </div>
   </aside>

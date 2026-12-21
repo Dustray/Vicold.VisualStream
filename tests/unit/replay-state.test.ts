@@ -7,7 +7,7 @@ import type { ParsedTraceSource, ProjectSnapshot, RawSpan } from '../../src/core
 const storage = vi.hoisted(() => ({ open: vi.fn(), read: vi.fn() }))
 vi.mock('../../src/core/worker-source', () => ({ WorkerTraceSource: { open: storage.open } }))
 vi.mock('../../src/core/file-history', () => ({
-  readFileHistory: async () => [], readHistoryFile: storage.read, forgetFile: async () => {},
+  readFileHistory: async () => [], readHistoryFile: storage.read, forgetFile: async () => {}, forgetAllFiles: async () => {},
   rememberFile: async (file: File, fingerprint: string, parserId: string, computeModelId: string) => ({ filename: file.name, fingerprint, parserId, computeModelId, bytes: file.size, lastModified: 0, openedAt: 0 }),
 }))
 
@@ -127,6 +127,32 @@ describe('replay state transitions', () => {
     expect(store.currentTime).toBe(20_000_000n)
   })
 
+  it('queries the selected rank and drops late boundaries when the rank changes within a file', async () => {
+    const raw = source()
+    raw.tracks = async () => [
+      { id: -1, parentId: null, name: 'rank 0 per-CU occupancy', virtual: true },
+      { id: 10, parentId: -1, name: 'SE0.SH0.CU0 (80 blocks)' },
+      { id: -2, parentId: null, name: 'rank 1 per-CU occupancy', virtual: true },
+      { id: 11, parentId: -2, name: 'SE0.SH0.CU0 (80 blocks)' },
+    ]
+    const boundary = deferred<bigint | null>()
+    vi.mocked(raw.boundary).mockReturnValueOnce(boundary.promise).mockResolvedValueOnce(25_001_000n)
+    storage.open.mockResolvedValueOnce(raw)
+    await store.importFiles([new File(['one'], 'gpu0.trace')])
+    await store.setComputeModel('monokernel')
+    store.selectRankFilter(0)
+    store.seek(30_000_000n)
+    const stepping = store.step(1)
+    store.selectRankFilter(1)
+    boundary.resolve(40_001_000n)
+    await stepping
+    expect(store.currentTime).toBe(30_000_000n)
+    expect(raw.boundary).toHaveBeenCalledWith(30_001_000n, 1, [10])
+    await store.step(-1)
+    expect(raw.boundary).toHaveBeenLastCalledWith(30_001_000n, -1, [11])
+    expect(store.currentTime).toBe(25_000_000n)
+  })
+
   it('keeps the newest step when boundary queries finish out of order', async () => {
     const raw = source()
     const first = deferred<bigint | null>()
@@ -155,6 +181,92 @@ describe('replay state transitions', () => {
     expect(storage.open).not.toHaveBeenCalled()
     expect(store.sources).toHaveLength(0)
     expect(store.loading).toBe(false)
+  })
+
+  it('aligns a second file to the anchor set on the first file and resets all timelines', async () => {
+    storage.open.mockResolvedValueOnce(source('gpu0.trace')).mockResolvedValueOnce(source('gpu1.trace', 200_000_000n))
+    await store.importFiles([new File(['one'], 'gpu0.trace'), new File(['two'], 'gpu1.trace')])
+    await flush()
+    const first = store.sources[0]!
+    const second = store.sources[1]!
+    expect(store.anchor).toBeNull()
+    expect(store.alignToAnchor(second.source.metadata.id, 50_000_000n)).toBe(false)
+    store.setViewport({ start: 10_000_000n, end: 60_000_000n })
+    expect(store.setAnchor(first.source.metadata.id, 30_000_000n)).toBe(true)
+    expect(store.anchor).toEqual({ sourceId: first.source.metadata.id, time: 30_000_000n })
+    // 锚定点所在文件不需要对齐，也不会改变偏移。
+    expect(store.alignToAnchor(first.source.metadata.id, 10_000_000n)).toBe(false)
+    expect(first.offset).toBe(0n)
+    // 第二文件 50ms 处对齐到第一文件 30ms 锚点：整体偏移 -20ms。
+    expect(store.alignToAnchor(second.source.metadata.id, 50_000_000n)).toBe(true)
+    expect(second.offset).toBe(-20_000_000n)
+    expect(second.range).toEqual({ start: -20_000_000n, end: 180_000_000n })
+    expect(store.bounds).toEqual({ start: -20_000_000n, end: 180_000_000n })
+    expect(store.anchor).toEqual({ sourceId: first.source.metadata.id, time: 30_000_000n })
+    // 对齐不会把缩放窗口重置为全览。
+    expect(store.viewport).toEqual({ start: 10_000_000n, end: 60_000_000n })
+    store.resetAlignment()
+    expect(store.anchor).toBeNull()
+    expect(store.sources.map(item => item.offset)).toEqual([0n, 0n])
+    expect(store.bounds).toEqual({ start: 0n, end: 200_000_000n })
+    expect(store.viewport).toEqual({ start: 10_000_000n, end: 60_000_000n })
+  })
+
+  it('keeps the anchor on its original task across manual offsets and refreshes once per change', async () => {
+    await store.importFiles([new File(['one'], 'gpu0.trace'), new File(['two'], 'gpu1.trace')])
+    await flush()
+    const owner = store.sources[0]!.source.metadata.id
+    const second = store.sources[1]!
+    const target = second.source.metadata.id
+    store.setOffset(owner, 5_000_000n)
+    await flush()
+    store.setAnchor(owner, 30_000_000n)
+    store.setOffset(owner, -5_000_000n)
+    await flush()
+    expect(store.anchor).toEqual({ sourceId: owner, time: 20_000_000n })
+    const overview = vi.spyOn(second, 'density')
+    const activity = vi.spyOn(second, 'events')
+    const retain = vi.spyOn(store.timelineCache, 'retain')
+    store.alignToAnchor(target, 10_000_000n)
+    await flush()
+    expect(second.offset).toBe(10_000_000n)
+    expect(store.anchor?.time).toBe(20_000_000n)
+    expect(retain).toHaveBeenCalledTimes(1)
+    expect(overview).toHaveBeenCalledTimes(1)
+    expect(activity).toHaveBeenCalledTimes(1)
+    store.setOffset(owner, 15_000_000n)
+    await flush()
+    expect(store.currentTime).toBe(10_000_000n)
+    expect(activity).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets a later file own the anchor and aligns the original first file to it', async () => {
+    storage.open.mockResolvedValueOnce(source('gpu0.trace')).mockResolvedValueOnce(source('gpu1.trace', 200_000_000n))
+    await store.importFiles([new File(['one'], 'gpu0.trace'), new File(['two'], 'gpu1.trace')])
+    await flush()
+    const first = store.sources[0]!
+    const second = store.sources[1]!
+    expect(store.setAnchor(second.source.metadata.id, 60_000_000n)).toBe(true)
+    expect(store.anchor).toEqual({ sourceId: second.source.metadata.id, time: 60_000_000n })
+    // 锚点在第二个文件时，第一个文件同样可以对齐过去。
+    expect(store.alignToAnchor(first.source.metadata.id, 20_000_000n)).toBe(true)
+    expect(first.offset).toBe(40_000_000n)
+    expect(first.range).toEqual({ start: 40_000_000n, end: 140_000_000n })
+    expect(second.offset).toBe(0n)
+    expect(store.anchor).toEqual({ sourceId: second.source.metadata.id, time: 60_000_000n })
+    store.resetAlignment()
+    expect(store.sources.map(item => item.offset)).toEqual([0n, 0n])
+    expect(store.anchor).toBeNull()
+  })
+
+  it('clears the anchor when its source is removed', async () => {
+    storage.open.mockResolvedValueOnce(source('gpu0.trace')).mockResolvedValueOnce(source('gpu1.trace', 200_000_000n))
+    await store.importFiles([new File(['one'], 'gpu0.trace'), new File(['two'], 'gpu1.trace')])
+    await flush()
+    const first = store.sources[0]!
+    store.setAnchor(first.source.metadata.id, 30_000_000n)
+    store.removeSource(first.source.metadata.id)
+    expect(store.anchor).toBeNull()
   })
 
   it('does not let a pending project read import into a newly chosen compute mode', async () => {

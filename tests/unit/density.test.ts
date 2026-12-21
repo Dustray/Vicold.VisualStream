@@ -3,8 +3,23 @@ import { DatabaseSync } from 'node:sqlite'
 import type { SqlRow } from '../../src/core/types'
 import { eventColor } from '../../src/core/time'
 import { queryDensity } from '../../src/parsers/perfetto/density'
+import { SliceMipmap } from '../../src/parsers/perfetto/slice-mipmap'
 
 describe('colored density aggregation', () => {
+  it('reuses the raw-track index at different resolutions and keeps the representative interval', async () => {
+    const representative = { id: 7n, track_id: 2n, name: 'kernel', ts: 1010n, end_ns: 1020n, depth: 1n, count: 5n }
+    const engine = { query: vi.fn(async (sql: string): Promise<SqlRow[]> => sql.startsWith('WITH samples') ? [representative] : []) }
+    const mipmap = new SliceMipmap(engine, { start: 1000n, end: 2000n, incompleteCount: 0 })
+    const range = { start: 1000n, end: 1600n, trackIds: [2] }
+    const bins = await mipmap.query({ ...range, buckets: 30 })
+    await mipmap.query({ ...range, buckets: 60 })
+    const statements = engine.query.mock.calls.map(([sql]) => sql)
+    expect(statements.filter(sql => sql.startsWith('CREATE VIRTUAL TABLE'))).toHaveLength(1)
+    expect(statements[1]).toContain('visualstream_mipmap_0_2(0, 600, 20)')
+    expect(statements[2]).toContain('visualstream_mipmap_0_2(0, 600, 10)')
+    expect(bins).toMatchObject([{ trackId: 2, depth: 1, count: 5, start: 1010n, end: 1020n, event: { id: 7, start: 1010n, end: 1020n } }])
+  })
+
   it.each([0n, 9007199254740993n])('keeps representative names, counts and exact clipping at origin %s', async origin => {
     const database = new DatabaseSync(':memory:')
     try {

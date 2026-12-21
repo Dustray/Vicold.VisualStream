@@ -86,13 +86,13 @@ onBeforeUnmount(() => query.cancel())
         <div><span>统计时长</span><strong>{{ formatTime(duration(range)) }}</strong><small>{{ scope === 'selection' ? '时间轴划取范围' : '所有来源的完整时间范围' }}</small></div>
       </div>
       <div v-if="perDevice.length > 1" class="utilization-devices">
-        <div v-for="entry in perDevice" :key="entry.device.id" class="utilization-device"><span>{{ deviceLabel(entry.device.id) }}<small>{{ entry.report.items.length }} CU</small></span><strong>{{ percent(entry.report.ratio) }}</strong></div>
+        <div v-for="entry in perDevice" :key="entry.device.id" class="utilization-device" :style="{ borderLeftColor: store.deviceColor(entry.device.id) }"><span>{{ deviceLabel(entry.device.id) }}<small>{{ entry.report.items.length }} CU</small></span><strong>{{ percent(entry.report.ratio) }}</strong></div>
       </div>
       <div class="utilization-table-heading"><span>{{ selected ? `已选 CU ${selected.index} · ${deviceLabel(selected.deviceId)} · ${percent(selected.ratio)}` : '每个 CU 的利用率' }}</span><label>排序<select v-model="sort" aria-label="CU 利用率排序"><option value="cu">CU 编号</option><option value="descending">利用率从高到低</option><option value="ascending">利用率从低到高</option></select></label></div>
       <div class="utilization-table-scroll">
         <table class="utilization-table"><thead><tr><th>CU</th><th>计算卡</th><th>利用率</th><th>活动时间</th><th>无记录任务</th><th>任务数量</th></tr></thead>
           <tbody><tr v-for="item in items" :key="item.cuId" :class="{ selected: item.cuId === store.selectedCuId }" :data-cu-id="item.cuId">
-            <td><button :aria-label="`选择 ${deviceLabel(item.deviceId)} CU ${item.index}`" :aria-pressed="item.cuId === store.selectedCuId" @click="store.selectCu(item.cuId, true)">CU {{ String(item.index).padStart(2, '0') }}</button></td><td>{{ deviceLabel(item.deviceId) }}</td>
+            <td :style="{ borderLeftColor: store.deviceColor(item.deviceId) }"><button :aria-label="`选择 ${deviceLabel(item.deviceId)} CU ${item.index}`" :aria-pressed="item.cuId === store.selectedCuId" @click="store.selectCu(item.cuId, true)">CU {{ String(item.index).padStart(2, '0') }}</button></td><td>{{ deviceLabel(item.deviceId) }}</td>
             <td><div class="utilization-value"><div class="utilization-meter" role="meter" :aria-label="`${deviceLabel(item.deviceId)} CU ${item.index} 利用率`" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="item.ratio === null ? undefined : (item.ratio * 100).toFixed(4)"><i :style="{ width: `${(item.ratio ?? 0) * 100}%` }" /></div><span>{{ percent(item.ratio) }}</span></div></td>
             <td class="utilization-busy" :title="`${item.busyDuration} ns`">{{ formatTime(item.busyDuration) }}</td><td :title="`${item.idleDuration} ns`">{{ formatTime(item.idleDuration) }}</td><td>{{ item.eventCount.toLocaleString() }}</td>
           </tr></tbody>
@@ -121,7 +121,7 @@ onBeforeUnmount(() => query.cancel())
 .utilization-summary strong { display: block; font-size: 21px; font-weight: 500; color: var(--vs-text-primary, #b7d1fb); margin: 8px 0; font-variant-numeric: tabular-nums; }
 .utilization-summary small { display: block; font-size: 11px; color: var(--vs-text-muted, #667f9f); line-height: 1.6; }
 .utilization-devices { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-.utilization-device { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 15px; border: 1px solid var(--vs-border, #283d58); border-radius: 4px; padding: 9px 12px; font-size: 12px; color: var(--vs-text-secondary, #91a9c9); }
+.utilization-device { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 15px; border: 1px solid var(--vs-border, #283d58); border-left: 3px solid transparent; border-radius: 4px; padding: 9px 12px; font-size: 12px; color: var(--vs-text-secondary, #91a9c9); }
 .utilization-device small { margin-left: 10px; font-size: 11px; color: var(--vs-text-muted, #6480a4); }
 .utilization-device strong { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--vs-success, #9bc8be); }
 .utilization-table-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 17px 0 8px; font-size: 11px; color: var(--vs-text-secondary, #90a9cc); }
@@ -132,6 +132,7 @@ onBeforeUnmount(() => query.cancel())
 .utilization-table th { white-space: nowrap; }
 .utilization-table th:nth-child(3) { width: 27%; }
 .utilization-table td { white-space: nowrap; font-size: 11px; padding: 9px 6px; }
+.utilization-table th:first-child, .utilization-table td:first-child { border-left: 3px solid transparent; padding-left: 9px; }
 .utilization-table tr.selected { background: var(--vs-surface-selected, #1d3351); }
 .utilization-table td button { text-align: left; color: var(--vs-text-primary, #acc8ef); padding: 3px 0; }
 .utilization-value { display: flex; align-items: center; gap: 9px; }

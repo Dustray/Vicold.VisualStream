@@ -12,6 +12,39 @@ function geometry(bins: ReplayDensity[], origin = 0n): TimelineGeometry {
 }
 
 describe('stable timeline density painting', () => {
+  it('reuses prepared mipmap slices as the viewport zooms within their buffered range', () => {
+    const cache = new TimelineDensityCache()
+    const parent = bin('long', 0n, 200n, { count: 4, event: { id: 1, start: 0n, end: 200n } })
+    const child = bin('short', 40n, 50n, { event: { id: 2, start: 40n, end: 50n } })
+    const distant = bin('distant', 500n, 510n, { event: { id: 3, start: 500n, end: 510n } })
+    const input = geometry([child, distant, parent])
+    const initial = cache.read(input, 10, { start: 0, end: 100 })
+    expect(initial.map(span => span.item.name)).toEqual(['long', 'short'])
+    expect(cache.read(input, 1, { start: 25, end: 75 })).toBe(initial)
+    expect(cache.read(input, 8, { start: 450, end: 550 }).map(span => span.item.name)).toEqual(['distant'])
+  })
+
+  it('marks oversized aggregates as previews only at finer scales and preserves long tasks', () => {
+    const cache = new TimelineDensityCache()
+    const coarse = bin('many', 0n, 1000n, { count: 50, representativeDuration: 20n })
+    const long = bin('long', 0n, 1000n, { event: { id: 1, start: 0n, end: 1000n } })
+    const overlapping = bin('overlap', 0n, 1000n, { count: 2, representativeDuration: 990n })
+    const input = geometry([coarse, long, overlapping])
+    const detailed = cache.read(input, 10)
+    expect(detailed.filter(span => span.preview).map(span => span.item)).toEqual([coarse])
+    expect(cache.read(input, 200).some(span => span.preview)).toBe(false)
+    expect(cache.read(input, 10)).toBe(detailed)
+    expect(input.bins.every(span => !('preview' in span))).toBe(true)
+  })
+
+  it('uses the full aggregate extent when a cache boundary clips its preview', () => {
+    const coarse = bin('many', 0n, 1000n, { count: 50, representativeDuration: 20n })
+    const prepared = new TimelineGeometryCache(name => name).read('row', [{ events: [], bins: [], dense: true, segments: [
+      { range: { start: 980n, end: 1000n }, data: { events: [], bins: [coarse], dense: true } },
+    ] }], 0n)
+    expect(new TimelineDensityCache().read(prepared, 10)).toMatchObject([{ start: 980, end: 1000, preview: true }])
+  })
+
   it('keeps nearby long operators separate and draws shorter overlapping operators last', () => {
     const cache = new TimelineDensityCache()
     const parent = bin('parent', 100n, 400n)

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { openSettings, openWorkspace, importTraces } from './workspace'
+import { openSettings, openWorkspace, importTraces, selectRankFilter } from './workspace'
 import { readFile } from 'node:fs/promises'
 import type { ProjectSnapshot } from '../../src/core/types'
 
@@ -97,10 +97,9 @@ test('global utilization updates for new cards and offsets while ignoring the ca
   await ready(page, '445,328')
   const full = await summary(page)
   await compareFullUtilization(page, full)
-  const filter = page.getByRole('combobox', { name: '筛选计算卡' })
-  await filter.selectOption((await filter.locator('option').nth(1).getAttribute('value'))!)
+  await selectRankFilter(page, 0)
   expect(await summary(page)).toEqual(full)
-  await filter.selectOption({ label: '所有计算卡' })
+  await selectRankFilter(page, null)
   const oldTitle = await page.locator('.timeline-overview-summary').getAttribute('title')
   await openSettings(page, '会话设置')
   const offset = page.locator('.source-offset input').nth(1)

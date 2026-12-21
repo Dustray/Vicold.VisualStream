@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronsDownUp, ChevronsUpDown, Crosshair, Expand, Focus, LoaderCircle, Minus, Plus } from 'lucide-vue-next'
+import { AlignHorizontalDistributeCenter, Anchor, ChevronDown, ChevronsDownUp, ChevronsUpDown, Crosshair, Expand, Focus, ListFilter, LoaderCircle, Minus, Plus, RotateCcw } from 'lucide-vue-next'
 import { duration, formatTime } from '../core/time'
 import { operatorColor as eventColor, operatorOpacity, resolvedTheme, themeColor } from '../core/theme'
 import type { ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
 import { useReplayStore } from '../stores/replay'
-import type { TimelineRequest, TimelineTrackData } from '../engine/timeline-cache'
+import { timelineBucketWidth, type TimelineRequest, type TimelineTrackData } from '../engine/timeline-cache'
 import { LatestQuery } from '../engine/latest-query'
 import { hoverEventAt, readHoverEvents } from '../engine/timeline-hover'
 import { ScrollMotion } from '../engine/scroll-motion'
@@ -26,6 +26,47 @@ const panning = ref(false)
 const scrollTop = ref(store.ui.timelineScrollTop)
 const tooltip = ref<{ position: { left: string; top?: string; bottom?: string }; label: string; description: string; note?: string } | null>(null)
 const overviewHover = ref<{ left: number; index: number } | null>(null)
+const contextMenu = ref<{ x: number; y: number; time: bigint; sourceId: string } | null>(null)
+const menuElement = ref<HTMLDivElement | null>(null)
+const rankMenuOpen = ref(false)
+const rankFilterTrigger = ref<HTMLButtonElement | null>(null)
+const rankMenuElement = ref<HTMLDivElement | null>(null)
+const rankFilterStyle = computed(() => {
+  if (!rankMenuOpen.value || !rankFilterTrigger.value) return {}
+  const rect = rankFilterTrigger.value.getBoundingClientRect()
+  const width = Math.min(560, Math.max(380, window.innerWidth - 16))
+  const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width))
+  const top = Math.min(window.innerHeight - 120, rect.bottom + 6)
+  return { left: `${left}px`, top: `${Math.max(8, top)}px`, width: `${width}px` }
+})
+function toggleRankMenu(): void { rankMenuOpen.value = !rankMenuOpen.value }
+function closeRankMenu(): void { rankMenuOpen.value = false }
+const contextMenuState = computed(() => {
+  const menu = contextMenu.value
+  if (!menu) return null
+  const anchor = store.anchor
+  const source = store.sources.find(item => item.source.metadata.id === menu.sourceId)
+  // 任意文件都可作为锚定来源：未设置锚点时都提供“设为锚定点”，设置后仅锚点文件可更新锚点，其余文件对齐。
+  const primary = !anchor || menu.sourceId === anchor.sourceId
+  return {
+    filename: source?.source.metadata.filename ?? '来源',
+    color: store.sourceColor(menu.sourceId),
+    primary,
+    canAlign: !!anchor && !primary,
+    canReset: !!anchor || store.sources.some(item => item.offset !== 0n),
+  }
+})
+const contextMenuStyle = computed(() => {
+  const menu = contextMenu.value
+  if (!menu) return {}
+  const viewportWidth = viewportElement.value?.clientWidth ?? width
+  const viewportHeight = viewportElement.value?.clientHeight ?? height
+  const menuWidth = 248
+  const menuHeight = 158
+  const left = Math.max(8, Math.min(viewportWidth - menuWidth - 8, menu.x))
+  const top = menu.y + menuHeight > viewportHeight - 8 ? Math.max(8, menu.y - menuHeight) : menu.y
+  return { left: `${left}px`, top: `${top}px` }
+})
 const overviewBusy = computed(() => store.overviewActivity.reduce((total, bin) => total + bin.busyDuration, 0n))
 const overviewCapacity = computed(() => duration(store.bounds) * BigInt(store.cus.length))
 const overviewSummary = computed(() => {
@@ -41,6 +82,16 @@ const overviewTooltip = computed(() => {
 })
 const gutter = 170
 const ruler = 31
+const sourceSpans = computed(() => {
+  // 文件色标：固定在最左侧，纵向横跨该文件的全部轨道行。
+  const sourceRows = new Map<string, { first: number; last: number }>()
+  for (const [index, row] of store.rows.entries()) {
+    const span = sourceRows.get(row.sourceId)
+    if (span) span.last = index
+    else sourceRows.set(row.sourceId, { first: index, last: index })
+  }
+  return sourceRows
+})
 const layout = computed(() => new TimelineLayout(store.rows, !store.supportsCu))
 let width = 900
 let height = 280
@@ -54,6 +105,8 @@ let queryRunning = false
 let queryRequested = false
 let disposed = false
 let queryVersion = 0
+let scrollingUp = false
+let horizontalDirection = 0
 const verticalMotion = new ScrollMotion(
   () => scroller.value?.scrollTop ?? 0,
   () => scroller.value ? scroller.value.scrollHeight - scroller.value.clientHeight : 0,
@@ -61,6 +114,41 @@ const verticalMotion = new ScrollMotion(
 )
 const labelWidths = new Map<string, number>()
 function stopMotion(): void { store.stopPan(); verticalMotion.cancel() }
+function closeContextMenu(): void { contextMenu.value = null }
+function openContextMenu(x: number, y: number): void {
+  if (x < gutter || x >= width - 13 || y < ruler || y >= height) return
+  const position = y - ruler + scrollTop.value
+  if (position >= layout.value.totalHeight) return
+  const row = store.rows[layout.value.indexAt(position)]
+  if (!row) return
+  contextMenu.value = { x, y, time: toTime(x), sourceId: row.sourceId }
+}
+function setAnchorFromMenu(): void {
+  const menu = contextMenu.value
+  if (!menu) return
+  store.setAnchor(menu.sourceId, menu.time)
+  contextMenu.value = null
+}
+function alignFromMenu(): void {
+  const menu = contextMenu.value
+  if (!menu) return
+  store.alignToAnchor(menu.sourceId, menu.time)
+  contextMenu.value = null
+}
+function resetAnchorFromMenu(): void {
+  store.resetAlignment()
+  contextMenu.value = null
+}
+function outsidePointerDown(event: PointerEvent): void {
+  const target = event.target instanceof Node ? event.target : null
+  if (contextMenu.value && !(target && menuElement.value?.contains(target))) contextMenu.value = null
+  if (rankMenuOpen.value && !(target && (rankMenuElement.value?.contains(target) || rankFilterTrigger.value?.contains(target)))) rankMenuOpen.value = false
+}
+function menuKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  if (contextMenu.value) { event.preventDefault(); event.stopPropagation(); contextMenu.value = null }
+  else if (rankMenuOpen.value) { event.preventDefault(); event.stopPropagation(); rankMenuOpen.value = false }
+}
 function drawLabel(canvas: CanvasRenderingContext2D, name: string, left: number, right: number, centerY: number, ink: string): void {
   if (right - left < 17) return
   const label = fitTimelineLabel(name, right - left - 8, text => {
@@ -79,16 +167,6 @@ function drawLabel(canvas: CanvasRenderingContext2D, name: string, left: number,
 const cache = store.timelineCache
 const densityCache = new TimelineDensityCache()
 const geometryCache = new TimelineGeometryCache(name => `${eventColor(name)}${operatorOpacity()}`, name => store.supportsCu ? name.replace('TASK_', '') : name)
-const overviewTracks = computed(() => {
-  const tracks = new Map<string, TimelineTrackData>()
-  for (const bin of store.overview) {
-    const key = `${bin.sourceId}:${bin.trackId}`
-    const track = tracks.get(key)
-    if (track) track.bins.push(bin)
-    else tracks.set(key, { events: [], bins: [bin], dense: true })
-  }
-  return tracks
-})
 const hits: { event?: ReplayEvent; bin?: ReplayDensity; row?: TimelineRow; left: number; right: number; top: number; bottom: number }[] = []
 let gesture: { kind: 'pan' | 'scrub' | 'select'; x: number; y: number; origin: bigint; viewport: TimeRange; event: ReplayEvent | null; resume: boolean; moved: boolean } | null = null
 let overviewGesture: { kind: 'left' | 'right' | 'move'; x: number; range: TimeRange } | null = null
@@ -110,7 +188,7 @@ function position(event: PointerEvent | WheelEvent): { x: number; y: number } { 
 function rememberPointer(horizontal: number): void { store.setZoomPointer(horizontal < gutter || horizontal > width - 13 ? null : (horizontal - gutter) / plotWidth()) }
 function pointerLeave(): void { clearHover(); store.setZoomPointer(null) }
 function firstVisibleRow(padding = 0): number { return Math.max(0, layout.value.indexAt(scrollTop.value) - 1 - padding) }
-function visibleRows(padding = 0): TimelineRow[] { return store.rows.slice(firstVisibleRow(padding), Math.min(store.rows.length, layout.value.indexAt(scrollTop.value + height - ruler) + 3 + padding)) }
+function visibleRows(before = 0, after = before): TimelineRow[] { return store.rows.slice(firstVisibleRow(before), Math.min(store.rows.length, layout.value.indexAt(scrollTop.value + height - ruler) + 3 + after)) }
 function scheduleBackground(): void { backgroundDirty = true; scheduleOverlay() }
 function scheduleOverlay(): void { if (!drawFrame) drawFrame = requestAnimationFrame(draw) }
 function invalidate(): void {
@@ -120,23 +198,28 @@ function invalidate(): void {
   scheduleBackground()
 }
 
-function requests(timePadding = 0n, rowPadding = 0, viewport = store.viewport): TimelineRequest[] {
-  const visible = visibleRows(rowPadding).filter(row => row.trackIds.length)
-  const range = { start: viewport.start - timePadding > store.bounds.start ? viewport.start - timePadding : store.bounds.start, end: viewport.end + timePadding < store.bounds.end ? viewport.end + timePadding : store.bounds.end }
-  const resolution = Number(duration(viewport)) / plotWidth()
-  return store.displayedSources.map(source => ({ source, range, resolution, density: resolution > 18000, trackIds: [...new Set(visible.filter(row => row.sourceId === source.source.metadata.id).flatMap(row => row.trackIds))] })).filter(request => request.trackIds.length)
+const densityResolution = 18000
+function requests(timePadding = 0n, visible = visibleRows(), viewport = store.viewport, direction = 0): TimelineRequest[] {
+  const start = direction > 0 ? viewport.start : viewport.start - timePadding
+  const end = direction < 0 ? viewport.end : viewport.end + timePadding
+  const range = { start: start > store.bounds.start ? start : store.bounds.start, end: end < store.bounds.end ? end : store.bounds.end }
+  const span = duration(viewport)
+  const resolution = Number(span) / plotWidth()
+  const density = resolution > densityResolution
+  // 视口和两侧预取共享同一时间桶宽，避免扩大预取窗口时改变抽稀层级。
+  const bucket = Number(timelineBucketWidth(resolution, density ? span * 2n : 0n))
+  return store.displayedSources.map(source => ({ source, range, resolution: bucket, density, trackIds: [...new Set(visible.filter(row => row.sourceId === source.source.metadata.id).flatMap(row => row.trackIds))] })).filter(request => request.trackIds.length)
 }
 
 function visibleData(): Map<string, TimelineTrackData> {
   const next = new Map<string, TimelineTrackData>()
-  const overview = overviewTracks.value
   let anyDensity = false
   let missing = false
   for (const request of requests()) {
     missing ||= !cache.covers(request)
     for (const trackId of request.trackIds) {
       const key = `${request.source.source.metadata.id}:${trackId}`
-      const track = cache.read(request, trackId, overview.get(key))
+      const track = cache.read(request, trackId)
       if (!track) { anyDensity = true; continue }
       next.set(key, track)
       anyDensity ||= track.segments
@@ -151,9 +234,11 @@ function visibleData(): Map<string, TimelineTrackData> {
 
 function prefetch(): void {
   if (prefetchTimer) clearTimeout(prefetchTimer)
-  prefetchTimer = setTimeout(() => {
+  prefetchTimer = setTimeout(async () => {
     prefetchTimer = null
-    if (!disposed && !store.zooming && !store.panningViewport && !panning.value && !verticalMotion.active && !overviewGesture) void query(true)
+    if (disposed || store.zooming || store.panningViewport || panning.value || verticalMotion.active || overviewGesture) return
+    await query(true)
+    if (!disposed && !queryRunning && !queryRequested) store.loadInitialOverview()
   }, 150)
 }
 
@@ -161,22 +246,31 @@ async function query(buffered = false): Promise<void> {
   if (queryRunning || disposed) return
   queryRequested = false
   if (store.loading) return
-  const destination = store.zoomDestination()
-  const viewport = !buffered && destination && duration(destination) < duration(store.viewport) ? destination : store.viewport
-  const timePadding = duration(viewport) / (buffered ? 2n : 8n)
-  const pending = requests(timePadding, buffered ? Math.ceil(visibleRows().length / 2) : 0, viewport).filter(request => !cache.covers(request))
-  if (!pending.length) {
+  const destination = buffered ? null : store.zoomDestination()
+  const viewport = destination ?? store.viewport
+  const span = duration(viewport)
+  const visible = visibleRows()
+  const pan = !buffered && !destination && Number(span) / plotWidth() <= densityResolution
+    && (store.panningViewport || panning.value || overviewGesture?.kind === 'move') ? horizontalDirection : 0
+  const rowCount = visible.length
+  const nearby = Math.ceil(rowCount / 2)
+  const ahead = rowCount * 2
+  const desiredRows = destination || pan ? visible : scrollingUp ? visibleRows(ahead, nearby) : visibleRows(nearby, ahead)
+  const timePadding = span / (buffered ? 2n : 4n)
+  const desired = requests(pan ? span / 2n : buffered ? timePadding : 0n, desiredRows, viewport, pan)
+  if (desired.every(request => cache.covers(request))) {
     if (!buffered) prefetch()
     return
   }
-  // 密度缺页时一起取相邻行，避免快速滚动抢在空闲预取之前。明细查询仍优先当前行，防止超限。
-  const batch = !buffered && pending[0]!.density ? requests(timePadding, Math.ceil(visibleRows().length / 2), viewport) : pending
+  // 在视口抵达缓存边缘之前，提前补滚动方向上的一屏轨道。
+  const fetchRows = destination || pan ? visible : scrollingUp ? visibleRows(ahead + rowCount, nearby) : visibleRows(nearby, ahead + rowCount)
+  const batch = buffered ? desired : requests(pan ? span : timePadding, fetchRows, viewport, pan)
   const version = queryVersion
   let succeeded = false
   queryRunning = true
   try {
     await Promise.all(batch.map(async request => {
-      await cache.load(request)
+      await cache.load(request, !!pan || buffered && !request.density)
       if (version === queryVersion && !disposed && (!buffered || querying.value)) scheduleBackground()
     }))
     succeeded = true
@@ -225,7 +319,7 @@ function draw(): void {
   if (store.supportsCu) { canvas.fillStyle = themeColor('canvas-muted', '#77869e'); canvas.fillText('资源 / 原始轨道', 15, 15) }
   hits.length = 0
   const visible = visibleRows()
-  geometryCache.retain(visible.map(row => row.id))
+  geometryCache.retain(visibleRows(visible.length).map(row => row.id))
   // 按可见行数分配密度桶预算，长区间和被裁剪的片段单独保留。
   const rowBudget = Math.max(80, Math.round(24000 / Math.max(1, visible.length)))
   const firstRow = firstVisibleRow()
@@ -279,6 +373,13 @@ function draw(): void {
         const left = Math.max(gutter, gutter + (span.start - start) * scale)
         const right = Math.min(width - 13, gutter + (span.end - start) * scale)
         if (right <= left) continue
+        if ('preview' in span && span.preview) {
+          canvas.strokeStyle = themeColor('canvas-muted', '#8290a6')
+          canvas.setLineDash([2, 4])
+          canvas.beginPath(); canvas.moveTo(left, centerY); canvas.lineTo(right, centerY); canvas.stroke()
+          canvas.setLineDash([])
+          continue
+        }
         if ('count' in span.item) {
           canvas.fillStyle = selected ? `${span.paint.slice(0, 7)}${selectedOpacity}` : span.paint
           const barWidth = Math.min(right - left, Math.max(2, right - left - 0.5))
@@ -301,6 +402,13 @@ function draw(): void {
     }
     canvas.restore()
   }
+  for (const [sourceId, span] of sourceSpans.value) {
+    const top = Math.max(ruler, ruler + layout.value.top(span.first) - scrollTop.value)
+    const bottom = Math.min(height, ruler + layout.value.top(span.last + 1) - scrollTop.value)
+    if (bottom <= top) continue
+    canvas.fillStyle = store.sourceColor(sourceId)
+    canvas.fillRect(0, top, 4, bottom - top)
+  }
   canvas.strokeStyle = themeColor('border-strong', '#303b50'); canvas.beginPath(); canvas.moveTo(gutter - 0.5, 0); canvas.lineTo(gutter - 0.5, height); canvas.stroke()
   canvas.strokeStyle = themeColor('border', '#2a3446'); canvas.beginPath(); canvas.moveTo(0, ruler - 0.5); canvas.lineTo(width, ruler - 0.5); canvas.stroke()
   drawOverlay()
@@ -319,6 +427,32 @@ function drawOverlay(): void {
   for (const bookmark of store.bookmarks) {
     const horizontal = toX(bookmark.time)
     canvas.fillStyle = themeColor('warning', '#e1b77d'); canvas.beginPath(); canvas.moveTo(horizontal, 2); canvas.lineTo(horizontal + 4, 6); canvas.lineTo(horizontal, 10); canvas.lineTo(horizontal - 4, 6); canvas.closePath(); canvas.fill()
+  }
+  const anchor = store.anchor
+  const anchorRows = anchor && sourceSpans.value.get(anchor.sourceId)
+  if (anchor && anchorRows) {
+    const { first, last } = anchorRows
+    const horizontal = Math.round(toX(anchor.time)) + 0.5
+    if (horizontal >= gutter && horizontal <= width - 13) {
+      // 锚定线只画在锚定点所属文件的行范围内，避免与其他文件的时间范围混淆。
+      const top = Math.max(ruler, ruler + layout.value.top(first) - scrollTop.value)
+      const bottom = Math.min(height, ruler + layout.value.top(last + 1) - scrollTop.value)
+      if (bottom > top) {
+        const color = themeColor('warning', '#e1b77d')
+        canvas.strokeStyle = color; canvas.lineWidth = 1.5; canvas.setLineDash([5, 3])
+        canvas.beginPath(); canvas.moveTo(horizontal, top); canvas.lineTo(horizontal, bottom); canvas.stroke()
+        canvas.setLineDash([]); canvas.lineWidth = 1
+        if (bottom - top >= 16) {
+          canvas.font = '10px "Segoe UI", sans-serif'; canvas.textBaseline = 'middle'
+          const label = '锚定点'
+          const textWidth = canvas.measureText(label).width
+          const labelLeft = Math.min(width - 13 - textWidth - 10, horizontal + 5)
+          canvas.fillStyle = themeColor('surface-raised', '#1a263a')
+          canvas.beginPath(); canvas.roundRect(labelLeft, top + 2, textWidth + 8, 14, 3); canvas.fill()
+          canvas.fillStyle = color; canvas.fillText(label, labelLeft + 4, top + 9)
+        }
+      }
+    }
   }
   const playhead = Math.round(toX(store.currentTime)) + 0.5
   canvas.strokeStyle = themeColor('accent', '#c0d3ff'); canvas.lineWidth = 1; canvas.beginPath(); canvas.moveTo(playhead, 8); canvas.lineTo(playhead, height); canvas.stroke()
@@ -416,7 +550,8 @@ function showHover(x: number, y: number): void {
   const bin = hit.bin
   const event = hit.event ?? bin?.event
   if (event) {
-    tooltip.value = { position, label: hit.event?.name ?? bin?.name ?? '未知', description: taskTimes(event) }
+    tooltip.value = { position, label: hit.event?.name ?? bin?.name ?? '未知', description: taskTimes(event),
+      ...(bin && bin.count > 1 ? { note: `${bin.count} 条记录中的代表任务` } : {}) }
     return
   }
   if (!bin || !hit.row) return
@@ -439,6 +574,7 @@ function showHover(x: number, y: number): void {
 }
 function pointerDown(event: PointerEvent): void {
   if (!store.displayedSources.length || ![0, 1, 2].includes(event.button)) return
+  closeContextMenu()
   stopMotion()
   store.stopZoom()
   const point = position(event)
@@ -488,6 +624,7 @@ function pointerUp(event: PointerEvent): void {
     if (previous.event) void store.selectEvent(previous.event)
     store.seek(previous.origin)
   }
+  if (event.type !== 'pointercancel' && previous.kind === 'pan' && !previous.moved && event.button === 2) openContextMenu(previous.x, previous.y)
   if (previous.kind === 'scrub' && previous.resume) store.clock.play()
 }
 function doubleClick(event: MouseEvent): void {
@@ -501,6 +638,7 @@ function doubleClick(event: MouseEvent): void {
 }
 function wheel(event: WheelEvent): void {
   rememberPointer(Math.max(gutter, Math.min(width - 13, position(event).x)))
+  closeContextMenu()
   clearHover()
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1
   if (event.ctrlKey || event.metaKey) {
@@ -515,8 +653,10 @@ function wheel(event: WheelEvent): void {
   }
 }
 function scroll(): void {
+  closeContextMenu()
   const top = scroller.value?.scrollTop ?? 0
   if (top === scrollTop.value) return
+  scrollingUp = top < scrollTop.value
   scrollTop.value = top
   store.ui.timelineScrollTop = top
   invalidate()
@@ -565,10 +705,14 @@ function overviewMove(event: PointerEvent): void {
 }
 function overviewUp(event: PointerEvent): void { overviewGesture = null; if (overviewCanvas.value?.hasPointerCapture(event.pointerId)) overviewCanvas.value.releasePointerCapture(event.pointerId) }
 
-watch(() => store.viewport, invalidate, { flush: 'sync' })
-watch(() => [store.rows, store.loading], invalidate)
-watch(() => store.displayedSources, () => { stopMotion(); queryVersion++; geometryCache.clear(); invalidate() })
-watch(() => [store.currentTime, store.selection, store.bookmarks], scheduleOverlay, { deep: false })
+watch(() => store.viewport, (viewport, previous) => {
+  horizontalDirection = duration(viewport) === duration(previous) && viewport.start !== previous.start ? (viewport.start < previous.start ? -1 : 1) : 0
+  closeContextMenu()
+  invalidate()
+}, { flush: 'sync' })
+watch(() => [store.rows, store.loading], () => { closeContextMenu(); invalidate() })
+watch(() => store.displayedSources, () => { stopMotion(); queryVersion++; geometryCache.clear(); closeContextMenu(); invalidate() })
+watch(() => [store.currentTime, store.selection, store.bookmarks, store.anchor], scheduleOverlay, { deep: false })
 watch(() => [store.selectedEvent, store.selectedCuId], scheduleBackground)
 watch(() => store.timelineFocus, target => {
   if (!target || !scroller.value) return
@@ -591,6 +735,9 @@ watch(() => store.selectedCuId, id => {
   if (top < scrollTop.value || top > scrollTop.value + height - ruler - layout.value.height(index)) scroller.value.scrollTop = top
 })
 onMounted(() => {
+  window.addEventListener('pointerdown', outsidePointerDown, true)
+  window.addEventListener('keydown', menuKeydown, true)
+  window.addEventListener('resize', closeRankMenu)
   if (scroller.value) scroller.value.scrollTop = store.ui.timelineScrollTop
   observer = new ResizeObserver(() => {
     if (!viewportElement.value || disposed) return
@@ -602,6 +749,9 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  window.removeEventListener('pointerdown', outsidePointerDown, true)
+  window.removeEventListener('keydown', menuKeydown, true)
+  window.removeEventListener('resize', closeRankMenu)
   clearHover()
   stopMotion()
   store.stopZoom()
@@ -622,7 +772,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="timeline" aria-label="推理重放时间轴">
-    <div class="timeline-heading"><div class="section-label"><span class="tiny-dot blue" />时间轴<span class="timeline-mode">{{ dense ? '密度聚合' : '原始区间' }}</span></div><div class="timeline-heading-actions"><select v-if="store.supportsCu && store.timelineRankOptions.length > 1" v-model="store.timelineRankFilter" class="timeline-rank-select" aria-label="按计算卡（rank）过滤时间轴轨道" title="只显示选中 rank 的 per-CU 与阶段轨道（跨文件合并）"><option :value="null">所有计算卡</option><option v-for="rank in store.timelineRankOptions" :key="rank" :value="rank">Rank {{ rank }}</option></select><span>{{ formatTime(store.viewport.end - store.viewport.start) }} 可视范围</span><button class="icon-button" aria-label="缩小时间轴" :disabled="!store.displayedSources.length" title="缩小 · S" @click="store.zoom(2)"><Minus :size="14" /></button><button class="icon-button" aria-label="放大时间轴" :disabled="!store.displayedSources.length" title="放大 · W" @click="store.zoom(0.5)"><Plus :size="14" /></button><span class="toolbar-divider" /><button class="icon-button" aria-label="适配全部时间" :disabled="!store.displayedSources.length" title="适配全部时间 · F" @click="store.fit()"><Expand :size="14" /></button><button class="icon-button" aria-label="缩放到选区" :disabled="!store.displayedSources.length || !store.selection" title="缩放到选区 · Z" @click="store.zoomSelection()"><Focus :size="14" /></button><button class="icon-button" :class="{ selected: store.following }" aria-label="跟随播放头" :disabled="!store.displayedSources.length" :aria-pressed="store.following" title="跟随播放头" @click="store.following = !store.following"><Crosshair :size="14" /></button></div></div>
+    <div class="timeline-heading"><div class="section-label"><span class="tiny-dot blue" />时间轴<span class="timeline-mode">{{ dense ? '密度聚合' : '原始区间' }}</span></div><div class="timeline-heading-actions"><button v-if="store.supportsCu && store.rankFilterGroups.length" ref="rankFilterTrigger" type="button" class="timeline-rank-trigger" :class="{ active: store.deviceFilterActive }" aria-label="筛选计算卡" aria-haspopup="dialog" :aria-expanded="rankMenuOpen" :title="store.rankFilterTitle" @click="toggleRankMenu"><ListFilter :size="13" /><span>{{ store.rankFilterLabel }}</span><ChevronDown :size="12" /></button><span>{{ formatTime(store.viewport.end - store.viewport.start) }} 可视范围</span><button class="icon-button" aria-label="缩小时间轴" :disabled="!store.displayedSources.length" title="缩小 · S" @click="store.zoom(2)"><Minus :size="14" /></button><button class="icon-button" aria-label="放大时间轴" :disabled="!store.displayedSources.length" title="放大 · W" @click="store.zoom(0.5)"><Plus :size="14" /></button><span class="toolbar-divider" /><button class="icon-button" aria-label="适配全部时间" :disabled="!store.displayedSources.length" title="适配全部时间 · F" @click="store.fit()"><Expand :size="14" /></button><button class="icon-button" aria-label="缩放到选区" :disabled="!store.displayedSources.length || !store.selection" title="缩放到选区 · Z" @click="store.zoomSelection()"><Focus :size="14" /></button><button class="icon-button" :class="{ selected: store.following }" aria-label="跟随播放头" :disabled="!store.displayedSources.length" :aria-pressed="store.following" title="跟随播放头" @click="store.following = !store.following"><Crosshair :size="14" /></button></div></div>
     <div class="timeline-overview-strip">
       <canvas ref="overviewCanvas" class="timeline-overview" height="34" role="img" :aria-label="`${store.overviewMetric === 'density' ? '全局任务密度' : '全局任务利用率'}与可视窗口，可拖动边缘缩放`" :aria-busy="store.overviewActivityLoading" @pointerdown="overviewDown" @pointermove="overviewMove" @pointerup="overviewUp" @pointercancel="overviewUp" @pointerleave="overviewHover = null" />
       <div class="timeline-overview-controls">
@@ -646,6 +796,13 @@ onBeforeUnmount(() => {
       </div>
       <canvas ref="overlay" class="timeline-overlay" :class="{ panning }" :aria-busy="store.zooming || store.panningViewport" role="img" aria-label="轨道与任务时间轴。左键拖动框选，右键拖动平移，W 在鼠标处放大，S 在鼠标处缩小，A 向左平移，D 向右平移。点击事件定位到鼠标对应时间。" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp" @pointerleave="pointerLeave" @dblclick="doubleClick" @wheel.prevent="wheel" @contextmenu.prevent />
       <div ref="scroller" class="timeline-vertical-scroller" @scroll="scroll" @wheel.prevent="wheel" @pointerdown="stopMotion"><div :style="{ height: `${layout.totalHeight}px` }" /></div>
+      <div v-if="contextMenu && contextMenuState" ref="menuElement" class="timeline-context-menu" role="menu" :aria-label="`${contextMenuState.filename} 时间轴菜单`" :style="contextMenuStyle" @contextmenu.prevent @pointerdown.stop>
+        <div class="timeline-context-menu-caption"><strong :title="contextMenuState.filename" :style="{ borderLeftColor: contextMenuState.color }">{{ contextMenuState.filename }}</strong><span>{{ formatTime(contextMenu.time, 2) }}</span></div>
+        <button v-if="contextMenuState.primary" type="button" role="menuitem" class="timeline-context-menu-item" @click="setAnchorFromMenu"><Anchor :size="14" /><span>设为锚定点</span><kbd v-if="store.anchor">当前 {{ formatTime(store.anchor.time, 2) }}</kbd></button>
+        <button v-else type="button" role="menuitem" class="timeline-context-menu-item" :disabled="!contextMenuState.canAlign" :title="contextMenuState.canAlign ? '把当前文件在此时间点的内容对齐到锚定点' : '请先在任意文件上设置锚定点'" @click="alignFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>对齐锚定点</span><kbd v-if="store.anchor">{{ formatTime(store.anchor.time, 2) }}</kbd></button>
+        <div class="timeline-context-menu-divider" />
+        <button type="button" role="menuitem" class="timeline-context-menu-item danger" :disabled="!contextMenuState.canReset" @click="resetAnchorFromMenu"><RotateCcw :size="14" /><span>删除锚定点并重置所有文件时间线</span></button>
+      </div>
       <div v-if="querying" class="timeline-query-loading"><LoaderCircle :size="12" class="spin" />更新窗口</div>
       <div v-if="tooltip && !gesture" class="canvas-tooltip timeline-tooltip" :style="tooltip.position">
         <strong>{{ tooltip.label }}</strong><span>{{ tooltip.description }}</span><small v-if="tooltip.note">{{ tooltip.note }}</small>
@@ -653,5 +810,27 @@ onBeforeUnmount(() => {
       <div v-if="!store.displayedSources.length && !store.loading" class="timeline-empty"><Focus :size="27" /><span>{{ store.sources.length ? '在左侧勾选要显示的文件' : '导入 trace，开始探索推理过程' }}</span></div>
     </div>
     <div class="timeline-footer"><span><span class="tiny-dot" />{{ store.rows.length }} 条展示轨道 · {{ dense ? '悬停查看任务耗时' : '点击事件查看详情' }}</span><span>W / S 缩放<span class="footer-dot">·</span>A / D 平移<span class="footer-dot">·</span>右键 拖动<span class="footer-dot">·</span>左键 框选</span></div>
+    <Teleport to="body">
+      <div v-if="rankMenuOpen" ref="rankMenuElement" class="rank-filter-panel" role="dialog" aria-label="计算卡 Rank 过滤" :style="rankFilterStyle" @contextmenu.prevent @pointerdown.stop>
+        <div class="rank-filter-column">
+          <div class="rank-filter-heading"><span>统一 Rank</span><small>跨文件</small></div>
+          <div class="rank-filter-options" role="group" aria-label="统一 Rank">
+            <button type="button" class="rank-filter-option" :class="{ active: !store.deviceFilterActive }" :aria-pressed="!store.deviceFilterActive" @click="store.clearRankFilter()">所有 Rank</button>
+            <button v-for="rank in store.timelineRankOptions" :key="rank" type="button" class="rank-filter-option" :class="{ active: store.timelineRankFilter === rank }" :aria-pressed="store.timelineRankFilter === rank" @click="store.selectRankFilter(rank)">Rank {{ rank }}</button>
+          </div>
+        </div>
+        <div class="rank-filter-column rank-filter-files">
+          <div class="rank-filter-heading"><span>各文件 Rank</span><small>可任意组合对比</small></div>
+          <div class="rank-filter-file-list" role="group" aria-label="按文件选择 Rank">
+            <div v-for="group in store.rankFilterGroups" :key="group.sourceId" class="rank-filter-file">
+              <span class="rank-filter-filename" :title="group.filename" :style="{ borderLeftColor: store.sourceColor(group.sourceId) }">{{ group.filename }}</span>
+              <div class="rank-filter-chips">
+                <button v-for="device in group.devices" :key="device.id" type="button" class="rank-filter-chip" :class="{ active: !store.deviceFilterActive || store.selectedDeviceIds.has(device.id) }" :aria-pressed="!store.deviceFilterActive || store.selectedDeviceIds.has(device.id)" :aria-label="`${group.filename} ${device.label}`" :title="device.title" @click="store.toggleDeviceFilter(device.id)">{{ device.label }}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </section>
 </template>

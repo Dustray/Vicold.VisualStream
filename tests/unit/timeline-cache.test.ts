@@ -12,6 +12,19 @@ function request(density = true): TimelineRequest {
 }
 
 describe('timeline prefetch cache', () => {
+  it('fills only the uncached edge when panning in either direction', async () => {
+    const cache = new TimelineCache()
+    const visible = request(false)
+    await cache.load(visible)
+    await cache.load({ ...visible, range: { start: 100n, end: 400n } }, true)
+    expect(visible.source.events).toHaveBeenLastCalledWith(expect.objectContaining({ start: 300n, end: 400n }))
+    await cache.load({ ...visible, range: { start: -100n, end: 200n } }, true)
+    expect(visible.source.events).toHaveBeenLastCalledWith(expect.objectContaining({ start: -100n, end: 0n }))
+    expect(cache.covers({ ...visible, range: { start: -100n, end: 400n } })).toBe(true)
+    await cache.load(visible, true)
+    expect(visible.source.events).toHaveBeenCalledTimes(3)
+  })
+
   it('keeps a light recent view but drops large entries and in-flight deliveries on suspend', async () => {
     const cache = new TimelineCache()
     const small = request()
@@ -37,10 +50,10 @@ describe('timeline prefetch cache', () => {
     const calls = vi.mocked(full.source.density).mock.calls
     expect(calls).toHaveLength(3)
     for (const [{ start, end, buckets }] of calls) {
-      expect(start % 32n).toBe(0n)
-      expect(end - start).toBe(32n * BigInt(buckets))
+      expect(start % 8n).toBe(0n)
+      expect(end - start).toBe(8n * BigInt(buckets))
     }
-    expect(calls[0]![0]).toMatchObject({ start: -3232n, end: 3232n })
+    expect(calls[0]![0]).toMatchObject({ start: -3216n, end: 3224n })
   })
 
   it('limits aligned density queries including both edge buckets at large absolute timestamps', async () => {
@@ -58,11 +71,11 @@ describe('timeline prefetch cache', () => {
 
   it('aligns only the density fallback when an exact range is truncated', async () => {
     const cache = new TimelineCache()
-    const full = { ...request(false), range: { start: 3n, end: 301n } }
+    const full = { ...request(false), range: { start: 3n, end: 301n }, resolution: 2 }
     vi.mocked(full.source.events).mockResolvedValueOnce({ events: [], truncated: true })
     await cache.load(full)
     expect(full.source.events).toHaveBeenCalledWith(expect.objectContaining(full.range))
-    expect(full.source.density).toHaveBeenCalledWith(expect.objectContaining({ start: 2n, end: 302n, buckets: 150 }))
+    expect(full.source.density).toHaveBeenCalledWith(expect.objectContaining({ start: 2n, end: 302n, buckets: 150, mipmap: true }))
     expect(cache.covers(full)).toBe(true)
   })
 
@@ -106,7 +119,7 @@ describe('timeline prefetch cache', () => {
 
   it('reuses buffered time ranges and adjacent tracks without repeating source queries', async () => {
     const cache = new TimelineCache()
-    const full = request()
+    const full = { ...request(), resolution: 4 }
     await cache.load(full)
     const moved = { ...full, range: { start: 100n, end: 200n }, trackIds: [1, 2] }
     expect(cache.covers(moved)).toBe(true)
@@ -117,7 +130,7 @@ describe('timeline prefetch cache', () => {
     expect(cache.covers({ ...moved, trackIds: [4] })).toBe(false)
     expect(cache.covers({ ...moved, range: { start: 250n, end: 350n } })).toBe(false)
     expect(cache.read({ ...moved, range: { start: 250n, end: 350n } }, 1)?.segments).toHaveLength(1)
-    expect(cache.covers({ ...moved, resolution: 0.1 })).toBe(false)
+    expect(cache.covers({ ...moved, resolution: 1 })).toBe(false)
     expect(cache.covers({ ...moved, density: false })).toBe(false)
   })
 
@@ -169,9 +182,12 @@ describe('timeline prefetch cache', () => {
     const visible = request(false)
     await cache.load(visible)
     vi.mocked(visible.source.events).mockResolvedValueOnce({ events: [], truncated: true })
-    await cache.load({ ...visible, range: { start: 0n, end: 600n } })
+    const wide = { ...visible, range: { start: 0n, end: 600n } }
+    await cache.load(wide)
     expect(cache.read(visible, 1)?.dense).toBe(false)
     expect(cache.read(visible, 1)?.events[0]?.id).toBe(1)
+    expect(cache.read(wide, 1)?.dense).toBe(true)
+    expect(cache.read(wide, 1)?.segments).toBeUndefined()
   })
 
   it('fills only uncovered regions with coarse data and retains fine details when a viewport crosses a cached edge', async () => {
@@ -189,24 +205,41 @@ describe('timeline prefetch cache', () => {
     ])
     expect(cache.read({ ...moved, range: { start: 250n, end: 550n } }, 1, fallback)).toBe(view)
     expect(cache.read({ ...fine, density: true, range: { start: 0n, end: 200n } }, 1, fallback)?.dense).toBe(false)
-    expect(cache.covers({ ...fine, density: true })).toBe(true)
+    expect(cache.covers({ ...fine, density: true })).toBe(false)
     expect(cache.read({ ...moved, range: { start: 1001n, end: 1100n } }, 1, fallback)).toBeUndefined()
     fine.source.offset = 10n
     expect(cache.read(moved, 1)).toBeUndefined()
   })
 
-  it('chooses the finest density in overlapping regions and does not rebuild unaffected tracks', async () => {
+  it('chooses a coherent density level across zooms and does not rebuild unaffected tracks', async () => {
     const cache = new TimelineCache()
-    const broad = request()
+    const broad = { ...request(), resolution: 8 }
     await cache.load(broad)
+    const broadTrack = cache.read(broad, 1)
     const otherTrack = cache.read(broad, 2)
-    await cache.load({ ...broad, range: { start: 100n, end: 200n }, resolution: 0.1, trackIds: [1] })
-    const composed = cache.read(broad, 1)!
-    expect(composed.segments?.map(segment => segment.range)).toEqual([
-      { start: 0n, end: 100n }, { start: 100n, end: 200n }, { start: 200n, end: 300n },
-    ])
+    const fine = { ...broad, range: { start: 100n, end: 200n }, resolution: 1, trackIds: [1] }
+    expect(cache.read(fine, 1)).toBe(broadTrack)
+    await cache.load(fine)
+    expect(cache.read(fine, 1)).not.toBe(broadTrack)
+    expect(cache.read(broad, 1)).toBe(broadTrack)
     expect(cache.read(broad, 2)).toBe(otherTrack)
-    expect(composed.segments![1]!.data).toBe(cache.read({ ...broad, range: { start: 120n, end: 180n } }, 1))
+  })
+
+  it('stitches adjacent pages at the requested density without overlaying a detailed region', async () => {
+    const cache = new TimelineCache()
+    const exact = request(false)
+    await cache.load(exact)
+    const left = { ...exact, range: { start: 0n, end: 150n }, density: true, resolution: 2 }
+    const right = { ...left, range: { start: 150n, end: 400n } }
+    await cache.load(left)
+    await cache.load(right)
+    const full = { ...left, range: { start: 100n, end: 350n } }
+    expect(cache.covers(full)).toBe(true)
+    const segments = cache.read(full, 1)?.segments
+    expect(segments?.map(segment => [segment.range, segment.data.dense])).toEqual([
+      [{ start: 0n, end: 150n }, true], [{ start: 150n, end: 400n }, true],
+    ])
+    expect(cache.read(exact, 1)?.events).toHaveLength(1)
   })
 
   it('queries only missing tracks and isolates interpretations of the same trace', async () => {

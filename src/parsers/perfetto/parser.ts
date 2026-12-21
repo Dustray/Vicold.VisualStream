@@ -2,6 +2,7 @@ import { TraceAnalysis, type AnalysisQuery } from '../../engine/trace-analysis'
 import type { DensityBin, DensityQuery, EventQuery, ImportProgress, NameExcludes, ParsedTraceSource, RawSpan, SourceMetadata, SqlRow, TimeRange, TraceFileParser, TrackGroup } from '../../core/types'
 import type { TraceFileParserOpenOptions } from '../../core/types'
 import { queryDensity } from './density'
+import { SliceMipmap } from './slice-mipmap'
 import { PerfettoEngine } from './engine'
 import { NativePerfettoEngine } from './native-engine'
 import { queryGroupedStatistics } from './grouped-statistics'
@@ -52,7 +53,10 @@ export class PerfettoParser implements TraceFileParser {
 
 class PerfettoSource implements ParsedTraceSource {
   private trackMetadata: Promise<ReturnType<typeof buildTrackHierarchy>> | null = null
-  constructor(private readonly engine: PerfettoEngine | NativePerfettoEngine, readonly metadata: SourceMetadata) {}
+  private readonly mipmap: SliceMipmap
+  constructor(private readonly engine: PerfettoEngine | NativePerfettoEngine, readonly metadata: SourceMetadata) {
+    this.mipmap = new SliceMipmap(engine, metadata)
+  }
   tracks() { return this.trackMetadata ??= this.readTracks() }
   private async readTracks() {
     const rows = await this.engine.query(`SELECT track.id, track.name, track.type, track.parent_id,
@@ -109,6 +113,7 @@ class PerfettoSource implements ParsedTraceSource {
     return { events: rows.slice(0, limit).map(row => this.span(row)), truncated: rows.length > limit }
   }
   async density(query: DensityQuery): Promise<DensityBin[]> {
+    if (query.mipmap) return this.mipmap.query(query)
     return queryDensity(this.engine, query, this.metadata.end)
   }
   async statistics(query: EventQuery) {
@@ -126,10 +131,13 @@ class PerfettoSource implements ParsedTraceSource {
     const rows = await this.engine.query(`SELECT key, display_value FROM args WHERE arg_set_id = ${Math.trunc(argSetId)}`)
     return Object.fromEntries(rows.map(row => [text(row.key), text(row.display_value)]))
   }
-  async boundary(time: bigint, direction: -1 | 1) {
+  async boundary(time: bigint, direction: -1 | 1, trackIds?: number[]) {
     const aggregate = direction > 0 ? 'MIN' : 'MAX'
     const comparison = direction > 0 ? '>' : '<'
-    const row = (await this.engine.query(`SELECT ${aggregate}(value) AS value FROM (SELECT ${aggregate}(ts) AS value FROM slice WHERE ts ${comparison} ${time} UNION ALL SELECT ${aggregate}(${this.endExpression()}) AS value FROM slice WHERE ${this.endExpression()} ${comparison} ${time})`))[0]!
+    const tracks = this.trackFilter(trackIds)
+    const row = (await this.engine.query(`SELECT ${aggregate}(value) AS value FROM (
+      SELECT ${aggregate}(ts) AS value FROM slice WHERE ts ${comparison} ${time}${tracks}
+      UNION ALL SELECT ${aggregate}(${this.endExpression()}) AS value FROM slice WHERE ${this.endExpression()} ${comparison} ${time}${tracks})`))[0]!
     return row.value === null ? null : integer(row.value)
   }
   close(): void { this.engine.close() }

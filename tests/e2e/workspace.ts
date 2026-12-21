@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { readdir } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -23,4 +23,18 @@ export async function openWorkspace(page: Page, kind: 'single' | 'dual' | 'all' 
 export async function openSettings(page: Page, section: '界面主题' | '会话设置' = '界面主题'): Promise<void> {
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await page.getByRole('tab', { name: section, exact: true }).click()
+}
+
+export async function openRankFilter(page: Page): Promise<Locator> {
+  const panel = page.getByRole('dialog', { name: '计算卡 Rank 过滤' })
+  await page.getByRole('button', { name: '筛选计算卡', exact: true }).click()
+  await expect(panel).toBeVisible()
+  return panel
+}
+
+export async function selectRankFilter(page: Page, rank: number | null): Promise<void> {
+  const panel = await openRankFilter(page)
+  await panel.getByRole('group', { name: '统一 Rank' }).getByRole('button', { name: rank === null ? '所有 Rank' : `Rank ${rank}`, exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
 }

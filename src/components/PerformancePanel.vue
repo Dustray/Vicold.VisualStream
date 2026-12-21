@@ -26,7 +26,7 @@ const alternatives = computed(() => sessions.sessions.flatMap(session => session
   .map(source => ({ session, source }))))
 const other = computed(() => alternatives.value.find(item => item.source.source.metadata.id === secondaryId.value) ?? alternatives.value[0])
 const sourceDevices = (source: ReplayDataSource, owner: ReplayStore) =>
-  (source.devices ?? (source.device ? [source.device] : [])).filter(device => !owner.selectedDeviceId || device.id === owner.selectedDeviceId)
+  (source.devices ?? (source.device ? [source.device] : [])).filter(device => !owner.deviceFilterActive || owner.selectedDeviceIds.has(device.id))
 watch(() => store.selection, selection => {
   if (selection) scope.value = 'selection'
   else if (scope.value === 'selection') scope.value = 'full'
@@ -140,8 +140,6 @@ async function locate(report: Report, period: TimeRange, cuId?: string, trackId?
   owner.eventArgs = {}
   if (cuId) {
     const cu = owner.cus.find(item => item.id === cuId)
-    const device = owner.devices.find(item => item.id === cu?.deviceId)
-    if (owner.timelineRankFilter !== null && owner.timelineRankFilter !== device?.rank) owner.timelineRankFilter = null
     owner.selectedCuId = cuId
     trackId ??= cu?.groups[0]?.trackIds[0]
   }
@@ -190,7 +188,7 @@ function jump(report: Report, row: Ranking) {
       <p>各卡活动率极差 {{ spread }} 个百分点 · 同一 CU 重叠只计一次，首尾未覆盖时间单列。</p>
       <table><thead><tr><th>计算卡</th><th>CU</th><th>活动率</th><th>空泡率</th><th>未覆盖</th><th>累计空泡</th></tr></thead>
         <tbody><tr v-for="d in devices" :key="d.device.id">
-          <td :title="d.report.source.source.metadata.filename"><button @click="store.selectedDeviceId = d.device.id">{{ d.device.label }}</button></td>
+          <td :title="d.report.source.source.metadata.filename" :style="{ borderLeftColor: store.sourceColor(d.report.source.source.metadata.id) }"><button @click="store.selectDeviceFilter(d.device.id)">{{ d.device.label }}</button></td>
           <td>{{ d.rows.length }}</td><td><meter min="0" max="1" :value="d.ratio" /> {{ percentage(d.busy, d.capacity) }}</td>
           <td>{{ percentage(d.gap, d.capacity) }}</td><td>{{ percentage(d.capacity - d.busy - d.gap, d.capacity) }}</td><td>{{ formatTime(d.gap) }}</td>
         </tr></tbody>
@@ -198,7 +196,7 @@ function jump(report: Report, row: Ranking) {
     </template>
     <template v-else-if="tab === 'heat'">
       <p>每行一个 CU，颜色越亮占比越高。{{ bubbles ? '橙色表示相邻任务之间的空泡。' : '青色表示任务活动。' }}</p>
-      <div v-for="d in devices" :key="d.device.id" class="heat">
+      <div v-for="d in devices" :key="d.device.id" class="heat" :style="{ borderLeftColor: store.sourceColor(d.report.source.source.metadata.id) }">
         <strong>{{ d.device.label }} · {{ d.report.source.source.metadata.filename }}</strong>
         <CuHeatmap :lanes="d.rows" :cus="d.device.cus" :range="d.report.range" :bubbles="bubbles" @locate="(id, period) => locate(d.report, period, id)" />
       </div>
@@ -213,7 +211,7 @@ function jump(report: Report, row: Ranking) {
           <button @click="alignment = null">取消对齐</button>
         </div>
         <div class="pair">
-          <div v-for="(report, i) in [primary, target]" :key="report.source.source.metadata.id">
+          <div v-for="(report, i) in [primary, target]" :key="report.source.source.metadata.id" :style="{ borderLeftColor: store.sourceColor(report.source.source.metadata.id) }">
             <strong :title="report.source.source.metadata.filename">{{ i ? 'B' : 'A' }} · {{ report.source.source.metadata.filename }}</strong>
             <p>{{ summary(report) }}</p>
             <svg v-if="pairGraphs[i]" viewBox="0 0 128 100" preserveAspectRatio="none" aria-label="CU 平均活动率">
@@ -266,14 +264,15 @@ p { margin: 6px 0; color: var(--vs-text-muted, #8ea6c6); line-height: 1.5; }
 table { width: 100%; }
 th, td { text-align: right; white-space: nowrap; }
 th { position: sticky; top: -10px; background: var(--vs-surface-panel, #101928); }
-th:first-child, td:first-child { max-width: 260px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+th:first-child, td:first-child { max-width: 260px; overflow: hidden; text-overflow: ellipsis; text-align: left; border-left: 3px solid transparent; padding-left: 9px; }
 tbody tr:hover { background: var(--vs-surface-hover, #172840); }
 button { color: var(--vs-accent, #86b1fd); }
 meter { width: 72px; vertical-align: middle; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .pair strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pair svg { width: 100%; height: 42px; background: var(--vs-surface-hover, #172840); }
-.heat { margin: 14px 0; }
+.heat { margin: 14px 0; border-left: 3px solid transparent; padding-left: 10px; }
+.pair > div { border-left: 3px solid transparent; padding-left: 10px; }
 .increase { color: #dc8042; }
 .decrease { color: #21ae91; }
 </style>

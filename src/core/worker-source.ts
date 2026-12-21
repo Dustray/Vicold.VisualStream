@@ -50,10 +50,21 @@ export class WorkerTraceSource implements ParsedTraceSource {
   density(query: DensityQuery) { return this.call<DensityBin[]>('density', query) }
   statistics(query: EventQuery) { return this.call<RangeStatistics>('statistics', query) }
   groupedStatistics(range: TimeRange, groups: TrackGroup[], excludes?: NameExcludes) { return this.call<GroupStatistics[]>('groupedStatistics', { range, groups, excludes }) }
-  activity(range: TimeRange, groups: TrackGroup[], buckets: number, excludes?: NameExcludes) { return this.call<ActivityBin[]>('activity', { range, groups, buckets, excludes }) }
+  async activity(range: TimeRange, groups: TrackGroup[], buckets: number, excludes?: NameExcludes): Promise<ActivityBin[]> {
+    // 按整组累计，保留组内区间并集。大文件逐批提交，已排队的时间轴请求可在批次间执行。
+    const batchSize = Math.max(1, Math.floor(groups.length * 100000 / Math.max(1, this.metadata.eventCount)))
+    const load = (batch: TrackGroup[]) => this.call<ActivityBin[]>('activity', { range, groups: batch, buckets, excludes })
+    if (groups.length <= batchSize) return load(groups)
+    const totals = await load(groups.slice(0, batchSize))
+    for (let index = batchSize; index < groups.length; index += batchSize) {
+      const part = await load(groups.slice(index, index + batchSize))
+      for (const [bucket, bin] of part.entries()) totals[bucket]!.busyDuration += bin.busyDuration
+    }
+    return totals
+  }
   search(text: string, limit?: number, trackIds?: number[]) { return this.call<RawSpan[]>('search', { text, limit, trackIds }) }
   args(argSetId: number) { return this.call<Record<string, string>>('args', argSetId) }
-  boundary(time: bigint, direction: -1 | 1) { return this.call<bigint | null>('boundary', { time, direction }) }
+  boundary(time: bigint, direction: -1 | 1, trackIds?: number[]) { return this.call<bigint | null>('boundary', { time, direction, trackIds }) }
   close(): void {
     if (this.closed) return
     this.fail(new Error('来源已关闭或导入已取消'))

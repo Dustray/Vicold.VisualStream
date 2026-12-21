@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openWorkspace } from './workspace'
+import { openWorkspace, selectRankFilter } from './workspace'
 import { readFile } from 'node:fs/promises'
 
 test('startup is empty and both file sections can collapse independently', async ({ page }) => {
@@ -52,7 +52,7 @@ test('session cards locate file tracks without changing checkbox selection or pl
   await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBe(secondFileTop)
   await entries.first().locator('.file-resource').click()
   await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBe(0)
-  await page.getByRole('combobox', { name: '筛选计算卡', exact: true }).selectOption({ index: 1 })
+  await selectRankFilter(page, 0)
   await expect(page.locator('.device-section')).toHaveCount(1)
   await entries.nth(1).locator('.file-main').click()
   await expect(page.locator('.device-section')).toHaveCount(2)
@@ -117,9 +117,9 @@ test('session checkboxes control all views and history restores files across rel
   await expect(page.locator('.device-section')).toHaveCount(0)
   await history.getByRole('button', { name: `打开历史文件 ${filename}`, exact: true }).click()
   await expect(page.locator('.file-entry')).toHaveCount(1)
-  await expect(page.getByRole('combobox', { name: '导入计算模式', exact: true })).toHaveValue('default')
-  await expect(page.locator('.device-section')).toHaveCount(0)
-  await expect(page.locator('.file-resource')).toContainText('原始轨道')
+  await expect(page.getByRole('combobox', { name: '导入计算模式', exact: true })).toHaveValue('megakernel')
+  await expect(page.locator('.device-section')).toHaveCount(1)
+  await expect(page.locator('.file-resource')).toContainText('计算卡')
   await expect(page.locator('.import-progress')).toHaveCount(0)
   await expect(files.first()).toBeChecked()
   await history.getByRole('button', { name: `从历史记录中移除 ${filename}`, exact: true }).click()
@@ -162,4 +162,33 @@ test('projects reopen original files from history and restore explicit file sele
   await expect(page.locator('.device-section')).toHaveCount(0)
   await expect(page.locator('.file-entry')).toHaveCount(2)
   await expect(page.getByRole('button', { name: '播放重放', exact: true })).toBeDisabled()
+})
+
+test('close all history files asks for confirmation and keeps current session files', async ({ page }) => {
+  await openWorkspace(page, 'all')
+  const history = page.getByRole('region', { name: '历史文件', exact: true })
+  const closeAll = history.getByRole('button', { name: '关闭全部', exact: true })
+  await expect(history.locator('.history-entry')).toHaveCount(3)
+  await expect(closeAll).toBeVisible()
+  await closeAll.click()
+  const dialog = page.getByRole('dialog', { name: '关闭全部历史文件' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('不会关闭当前会话中已打开的文件')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(history.locator('.history-entry')).toHaveCount(3)
+  await closeAll.click()
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await closeAll.click()
+  await dialog.getByRole('button', { name: '关闭全部', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.toast')).toContainText('已关闭全部历史文件')
+  await expect(history.locator('.history-entry')).toHaveCount(0)
+  await expect(page.locator('.file-entry')).toHaveCount(3)
+  await expect(closeAll).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('.file-entry')).toHaveCount(0)
+  await expect(history.locator('.history-entry')).toHaveCount(0)
 })

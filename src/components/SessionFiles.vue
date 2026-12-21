@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRef, watch } from 'vue'
-import { ChevronDown, ChevronRight, Cpu, FileChartColumn, FolderOpen, History, Layers3, X } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, Cpu, FileChartColumn, FolderOpen, History, Layers3, Trash2, X } from 'lucide-vue-next'
 import { formatBytes } from '../core/time'
 import { useReplayStore } from '../stores/replay'
 import type { ReplayDataSource } from '../core/types'
@@ -20,6 +20,8 @@ const sessionPanel = ref<HTMLElement | null>(null)
 const separator = ref<HTMLElement | null>(null)
 const availableHeight = ref(0)
 const measuredRatio = ref(0.75)
+const closeAllConfirm = ref(false)
+const clearingHistory = ref(false)
 const bothExpanded = computed(() => sessionExpanded.value && historyExpanded.value)
 const minimumSessionHeight = 92
 const minimumHistoryHeight = 72
@@ -62,6 +64,22 @@ function resizeEnd(): void {
   saveRatio()
 }
 watch(bothExpanded, expanded => { if (!expanded) resizeEnd() })
+function openCloseAllConfirm(): void { if (store.historyFiles.length) closeAllConfirm.value = true }
+function closeCloseAllConfirm(): void { if (!clearingHistory.value) closeAllConfirm.value = false }
+async function confirmCloseAll(): Promise<void> {
+  if (clearingHistory.value) return
+  clearingHistory.value = true
+  try {
+    await store.clearHistory()
+    closeAllConfirm.value = false
+  } finally { clearingHistory.value = false }
+}
+function historyDialogKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || !closeAllConfirm.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  closeCloseAllConfirm()
+}
 onMounted(() => {
   const container = sessionPanel.value?.parentElement
   if (container) {
@@ -75,8 +93,9 @@ onMounted(() => {
     if (sessionPanel.value) observer.observe(sessionPanel.value)
   }
   window.addEventListener('blur', resizeEnd)
+  window.addEventListener('keydown', historyDialogKeydown, true)
 })
-onBeforeUnmount(() => { observer?.disconnect(); window.removeEventListener('blur', resizeEnd); resizeEnd() })
+onBeforeUnmount(() => { observer?.disconnect(); window.removeEventListener('blur', resizeEnd); window.removeEventListener('keydown', historyDialogKeydown, true); resizeEnd() })
 const inSession = (fingerprint: string) => store.sources.some(source => source.source.metadata.fingerprint === fingerprint)
 const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monokernel' : modelId === 'megakernel' ? 'Megakernel' : '默认'
 </script>
@@ -90,6 +109,7 @@ const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monok
       <div v-if="store.sources.length" class="file-selection-actions"><button @click="store.selectAllSources(true)">全选</button><button @click="store.selectAllSources(false)">清空选择</button><span>勾选显示</span></div>
       <div class="file-list">
         <div v-for="source in store.sources" :key="source.source.metadata.id" class="file-entry" :class="{ selected: store.selectedSourceIds.has(source.source.metadata.id) }" @click="store.focusSource(source.source.metadata.id)">
+          <span class="file-source-bar" :style="{ background: store.sourceColor(source.source.metadata.id) }" :title="source.source.metadata.filename" aria-hidden="true" />
           <input class="file-checkbox" type="checkbox" :aria-label="source.source.metadata.filename" :checked="store.selectedSourceIds.has(source.source.metadata.id)" @click.stop @change="store.toggleSource(source.source.metadata.id)" />
           <button class="file-main" :title="source.source.metadata.filename" :aria-label="`定位文件 ${source.source.metadata.filename}`">
             <FileChartColumn :size="15" /><span><strong>{{ source.source.metadata.filename }}</strong><small>{{ formatBytes(source.source.metadata.bytes) }}<span>·</span>Perfetto</small></span>
@@ -130,17 +150,34 @@ const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monok
     @keydown.enter.prevent.stop="resetRatio"
   ><span /></div>
   <section aria-label="历史文件" class="sidebar-panel history-files" :class="{ 'is-collapsed': !historyExpanded, 'is-primary': !sessionExpanded }" :style="historyStyle">
-    <button class="sidebar-section-heading sidebar-section-toggle" :aria-expanded="historyExpanded" aria-controls="history-file-list" @click="historyExpanded = !historyExpanded">
-      <span><ChevronDown v-if="historyExpanded" :size="12" /><ChevronRight v-else :size="12" />历史文件</span><span class="count-badge">{{ store.historyFiles.length }}</span>
-    </button>
+    <div class="sidebar-section-heading history-heading">
+      <button class="sidebar-section-toggle" :aria-expanded="historyExpanded" aria-controls="history-file-list" @click="historyExpanded = !historyExpanded">
+        <span><ChevronDown v-if="historyExpanded" :size="12" /><ChevronRight v-else :size="12" />历史文件</span>
+      </button>
+      <span class="count-badge">{{ store.historyFiles.length }}</span>
+      <button v-if="store.historyFiles.length" type="button" class="history-close-all" title="关闭全部历史文件" @click="openCloseAllConfirm">关闭全部</button>
+    </div>
     <div v-show="historyExpanded" id="history-file-list" class="sidebar-panel-body history-file-list">
       <div v-for="file in store.historyFiles" :key="file.fingerprint" class="history-entry">
+        <span class="history-source-bar" :style="{ background: store.sourceColorByFingerprint(file.fingerprint) ?? 'transparent' }" :title="store.sourceColorByFingerprint(file.fingerprint) ? file.filename : undefined" aria-hidden="true" />
         <button class="history-file" :title="file.filename" :aria-label="`打开历史文件 ${file.filename}`" :disabled="store.loading" @click="store.openHistory(file.fingerprint)"><History :size="14" /><span><strong>{{ file.filename }}</strong><small>{{ formatBytes(file.bytes) }} · {{ historyModelLabel(file.computeModelId) }} · {{ inSession(file.fingerprint) ? '当前会话中' : '添加到当前会话' }}</small></span></button>
         <button class="file-remove" :aria-label="`从历史记录中移除 ${file.filename}`" @click="store.removeHistory(file.fingerprint)"><X :size="12" /></button>
       </div>
       <p v-if="!store.historyFiles.length" class="history-empty">{{ store.historyLoading ? '正在读取历史文件…' : '导入的文件会保存在本机，方便再次打开。' }}</p>
     </div>
   </section>
+  <Teleport to="body">
+    <div v-if="closeAllConfirm" class="history-confirm-backdrop" @pointerdown.self="closeCloseAllConfirm">
+      <section class="history-confirm" role="dialog" aria-modal="true" aria-label="关闭全部历史文件">
+        <div class="history-confirm-heading"><Trash2 :size="16" /><h3>关闭全部历史文件？</h3></div>
+        <p>将移除本机保存的 {{ store.historyFiles.length }} 个历史文件记录，不会关闭当前会话中已打开的文件。</p>
+        <div class="history-confirm-actions">
+          <button type="button" class="subtle-button" :disabled="clearingHistory" @click="closeCloseAllConfirm">取消</button>
+          <button type="button" class="history-confirm-danger" :disabled="clearingHistory" @click="confirmCloseAll">{{ clearingHistory ? '正在关闭…' : '关闭全部' }}</button>
+        </div>
+      </section>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -148,4 +185,18 @@ const historyModelLabel = (modelId: string) => modelId === 'monokernel' ? 'Monok
 .file-panels-resizer span { width: 28px; height: 2px; border-radius: 2px; background: var(--vs-border-strong, #405575); pointer-events: none; }
 .file-panels-resizer:hover,.file-panels-resizer:focus-visible,.file-panels-resizer.dragging { background: var(--vs-surface-hover, #233857); }
 .file-panels-resizer:hover span,.file-panels-resizer:focus-visible span,.file-panels-resizer.dragging span { background: var(--vs-accent, #9abaff); }
+.history-heading { gap: 6px; }
+.history-heading .sidebar-section-toggle span { display: flex; align-items: center; gap: 4px; }
+.history-close-all { flex-shrink: 0; padding: 2px 6px; border: 1px solid var(--vs-border, #2b3d59); border-radius: 4px; background: transparent; color: var(--vs-text-secondary, #8fa4c3); font-size: 10px; line-height: 1.3; white-space: nowrap; }
+.history-close-all:hover { color: var(--vs-danger, #ffb4be); border-color: var(--vs-danger, #ffb4be); background: var(--vs-danger-background, #392532); }
+.history-confirm-backdrop { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: var(--vs-backdrop, #030811bc); backdrop-filter: blur(4px); }
+.history-confirm { width: min(380px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--vs-border-strong, #405372); border-radius: 8px; background: var(--vs-surface-panel, #111d2d); box-shadow: 0 16px 48px #00000080; color: var(--vs-text-secondary, #d0dbea); }
+.history-confirm-heading { display: flex; align-items: center; gap: 8px; color: var(--vs-warning, #f4cf88); }
+.history-confirm-heading h3 { margin: 0; font-size: 14px; font-weight: 550; color: var(--vs-text-primary, #f0f4fc); }
+.history-confirm p { margin: 12px 0 18px; font-size: 12px; line-height: 1.7; color: var(--vs-text-secondary, #a9b8cd); }
+.history-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.history-confirm-actions button { padding: 6px 12px; border-radius: 5px; font-size: 12px; border: 1px solid var(--vs-border, #3d4d65); }
+.history-confirm-danger { color: var(--vs-danger, #ffb4be); border-color: var(--vs-danger, #ffb4be); background: var(--vs-danger-background, #392532); }
+.history-confirm-danger:hover:not(:disabled) { filter: brightness(1.1); }
+.history-confirm-actions button:disabled { opacity: .5; cursor: default; }
 </style>

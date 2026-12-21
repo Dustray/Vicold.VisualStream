@@ -79,6 +79,9 @@ describe('default compute interpretation', () => {
     const project = { version: 1, computeModel: { id: 'default', version: '1' }, sources: [{ filename: 'trace', fingerprint: 'a'.repeat(64), parser: { id: 'perfetto', version: '1' }, offset: '0' }], time: '0', speed: 0.0001, viewport: { start: '0', end: '3000' }, selection: null, loop: false, bookmarks: [] }
     expect(parseProject(JSON.stringify(project)).computeModel.id).toBe('default')
     expect(() => parseProject(JSON.stringify({ ...project, computeModel: { id: 'unknown', version: '1' } }))).toThrow('计算模式')
+    expect(parseProject(JSON.stringify({ ...project, anchor: { fingerprint: 'a'.repeat(64), time: '123' } })).anchor).toEqual({ fingerprint: 'a'.repeat(64), time: '123' })
+    expect(() => parseProject(JSON.stringify({ ...project, anchor: { fingerprint: 'b'.repeat(64), time: '123' } }))).toThrow('对齐锚点')
+    expect(() => parseProject(JSON.stringify({ ...project, anchor: { fingerprint: 'a'.repeat(64), time: 'bad' } }))).toThrow('对齐锚点')
   })
 })
 

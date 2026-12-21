@@ -14,6 +14,7 @@ vi.mock('../../src/core/file-history', () => ({
     return { filename: file.name, fingerprint, bytes: file.size, parserId, computeModelId, lastModified: 0, openedAt: 0 }
   },
   forgetFile: async (fingerprint: string) => { storage.files.delete(fingerprint) },
+  forgetAllFiles: async () => { storage.files.clear() },
 }))
 
 const tracks: RawTrack[] = [{ id: 0, parentId: null, name: 'block_0' }, { id: 1, parentId: 0, name: 'group_0' }]
@@ -124,6 +125,17 @@ describe('independent replay sessions', () => {
     expect(first.store.historyFiles).toHaveLength(0)
     expect(first.store.sources).toHaveLength(1)
     expect(second.store.sources).toHaveLength(1)
+  })
+
+  it('closes all history files without closing current session sources', async () => {
+    const store = sessions.activeSession.store
+    await store.importFiles([new File(['one'], 'gpu0.trace'), new File(['two'], 'gpu1.trace')])
+    expect(store.historyFiles).toHaveLength(2)
+    await store.clearHistory()
+    expect(store.historyFiles).toHaveLength(0)
+    expect(storage.files.size).toBe(0)
+    expect(store.sources).toHaveLength(2)
+    expect(store.toast?.message).toContain('已关闭全部历史文件')
   })
 
   it('finishes a background import in its original session without stealing the active tab', async () => {
@@ -350,6 +362,39 @@ describe('independent replay sessions', () => {
     expect(store.rows.filter(row => row.sourceId === stage.sourceId && row.trackIds.includes(21)).map(row => row.eventDepth)).toEqual([0, 1, 2])
     store.toggleTrack(stage.id)
     expect(store.rows.filter(row => row.trackIds.includes(21))).toHaveLength(2)
+
+    // 统一 Rank 过滤会同步到上方视图与来源显示。
+    store.timelineRankFilter = 0
+    await nextTick()
+    expect(store.deviceFilterActive).toBe(true)
+    expect(store.displayedSources).toHaveLength(2)
+    expect(store.displayedDevices.map(device => device.rank)).toEqual([0, 0])
+    expect(store.rows.filter(row => row.kind === 'device').map(row => row.subtitle)).toEqual(['Rank 0', 'Rank 0'])
+
+    // 右侧逐文件 Rank 可任意组合对比：文件 A rank 0 与文件 B rank 1。
+    store.clearRankFilter()
+    await nextTick()
+    expect(store.rankFilterLabel).toBe('所有 Rank')
+    const groups = store.rankFilterGroups
+    expect(groups.map(group => group.filename)).toEqual(['gpu0.trace', 'gpu1.trace'])
+    // 文件色标：不同来源颜色不同，设备继承所属文件颜色，筛选切换不改变颜色。
+    expect(store.sourceColor(groups[0]!.sourceId)).not.toBe(store.sourceColor(groups[1]!.sourceId))
+    expect(store.sourceColorByFingerprint('a'.repeat(64))).toBe(store.sourceColor(groups[0]!.sourceId))
+    const firstRank0 = groups[0]!.devices.find(device => device.rank === 0)!
+    const secondRank1 = groups[1]!.devices.find(device => device.rank === 1)!
+    expect(store.deviceColor(firstRank0.id)).toBe(store.sourceColor(groups[0]!.sourceId))
+    expect(store.deviceColor(secondRank1.id)).toBe(store.sourceColor(groups[1]!.sourceId))
+    store.toggleDeviceFilter(firstRank0.id)
+    store.toggleDeviceFilter(secondRank1.id)
+    await nextTick()
+    expect(store.timelineRankFilter).toBeNull()
+    expect(store.rankFilterLabel).toBe('自定义 · 2 项')
+    expect(store.displayedDevices.map(device => device.id)).toEqual([firstRank0.id, secondRank1.id])
+    expect(store.rows.filter(row => row.kind === 'device').map(row => row.subtitle)).toEqual(['Rank 0', 'Rank 1'])
+    store.clearRankFilter()
+    await nextTick()
+    expect(store.rows.filter(row => row.kind === 'device')).toHaveLength(4)
+    expect(store.displayedDevices).toHaveLength(4)
   })
 
   it('reuses an empty tab, rejects invalid projects and ignores closed file-picker targets', async () => {

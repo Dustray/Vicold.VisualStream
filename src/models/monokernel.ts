@@ -192,9 +192,9 @@ class MonokernelDataSource implements ReplayDataSource {
     const shift = this.source.metadata.start - this.offset
     return (await this.source.search(text, limit, trackIds)).map(event => this.mapEvent(event, shift)).filter((event): event is ReplayEvent => event !== null)
   }
-  async boundary(time: bigint, direction: -1 | 1) {
+  async boundary(time: bigint, direction: -1 | 1, trackIds?: number[]) {
     const shift = this.source.metadata.start - this.offset
-    const value = await this.source.boundary(time + shift, direction)
+    const value = await this.source.boundary(time + shift, direction, trackIds)
     return value === null ? null : value - shift
   }
 }

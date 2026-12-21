@@ -32,7 +32,7 @@ context.onmessage = (event: MessageEvent<{ id: number; method: string; payload: 
         else if (method === 'activity') { const query = payload as { range: TimeRange; groups: TrackGroup[]; buckets: number; excludes?: NameExcludes }; result = await source.activity(query.range, query.groups, query.buckets, query.excludes) }
         else if (method === 'search') { const query = payload as { text: string; limit?: number; trackIds?: number[] }; result = await source.search(query.text, query.limit, query.trackIds) }
         else if (method === 'args') result = await source.args(payload as number)
-        else if (method === 'boundary') { const query = payload as { time: bigint; direction: -1 | 1 }; result = await source.boundary(query.time, query.direction) }
+        else if (method === 'boundary') { const query = payload as { time: bigint; direction: -1 | 1; trackIds?: number[] }; result = await source.boundary(query.time, query.direction, query.trackIds) }
         else throw new Error(`未知查询：${method}`)
       }
       context.postMessage({ kind: 'result', id, result })

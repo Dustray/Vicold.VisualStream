@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { selectRankFilter } from './workspace'
 
 async function load(page: Page, duration: number) {
   const traceEvents = [0, 1].flatMap(rank => {
@@ -36,7 +37,7 @@ test('analysis clips bubbles, follows device filtering and excludes stage lanes'
   await expect(panel.locator('.axis').first()).toContainText('CU 0')
   await panel.getByRole('combobox', { name: '热力图指标' }).selectOption({ index: 1 })
   await expect(panel.locator('canvas').first()).toHaveAttribute('aria-label', '空泡占比热力图')
-  await page.getByRole('combobox', { name: '筛选计算卡', exact: true }).selectOption({ index: 2 })
+  await selectRankFilter(page, 1)
   await expect(panel.locator('canvas')).toHaveCount(1)
   await page.getByRole('textbox', { name: '搜索任务或事件' }).fill('stage_')
   await expect(page.locator('.search-result')).toHaveCount(1)

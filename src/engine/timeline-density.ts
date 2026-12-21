@@ -2,7 +2,7 @@ import type { ReplayDensity, ReplayEvent } from '../core/types'
 import type { TimelineGeometry, TimelineSpan } from './timeline-geometry'
 
 type EventSpan = TimelineSpan<ReplayEvent>
-type DensitySpan = TimelineSpan<ReplayDensity>
+type DensitySpan = TimelineSpan<ReplayDensity> & { preview?: boolean }
 interface DensityRange { start: number; end: number }
 interface DensityLevel { bins: DensitySpan[]; range?: DensityRange }
 
@@ -31,6 +31,7 @@ function buffered(viewport: DensityRange, width: number): DensityRange {
 
 export class TimelineDensityCache {
   private readonly levels = new WeakMap<TimelineGeometry, Map<number, DensityLevel>>()
+  private readonly mipmaps = new WeakMap<TimelineGeometry, { ordered: DensitySpan[]; visible?: DensityLevel } | null>()
   private readonly samples = new WeakMap<TimelineGeometry, { width: number; range: DensityRange; selected: ReplayEvent | null; events: EventSpan[] }>()
 
   readEvents(geometry: TimelineGeometry, resolution: number, viewport: DensityRange, selected: ReplayEvent | null): EventSpan[] {
@@ -58,6 +59,21 @@ export class TimelineDensityCache {
 
   read(geometry: TimelineGeometry, resolution: number, viewport?: DensityRange, maxSpans = maxSpansPerRow): DensitySpan[] {
     if (!geometry.bins.length) return geometry.bins
+    let mipmap = this.mipmaps.get(geometry)
+    if (mipmap === undefined) {
+      mipmap = geometry.bins.every(span => span.item.event) ? { ordered: [...geometry.bins].sort(compare) } : null
+      this.mipmaps.set(geometry, mipmap)
+    }
+    // 引擎已完成像素采样。缩放期间沿用原有绘制顺序，只在超出缓冲范围时重做裁剪。
+    if (mipmap) {
+      if (!viewport) return mipmap.ordered
+      const visible = mipmap.visible
+      if (visible?.range && visible.range.start <= viewport.start && visible.range.end >= viewport.end) return visible.bins
+      const range = buffered(viewport, 0)
+      const bins = mipmap.ordered.filter(span => span.start < range.end && span.end > range.start)
+      mipmap.visible = { range, bins }
+      return bins
+    }
     // 一次确定最终桶宽，平移或重建几何时仍使用相同的绝对时间边界。
     let extent = viewport ? (viewport.end - viewport.start) * 2 : 0
     if (!viewport && geometry.bins.length > maxSpans) {
@@ -83,6 +99,14 @@ export class TimelineDensityCache {
     const bins: DensitySpan[] = []
     for (const span of geometry.bins) {
       if (range && (span.start >= range.end + width || span.end <= range.start - width)) continue
+      // Mipmap 已按像素采样，并保留了实际任务区间。直接绘制可保留不同深度和相邻轨道的代表任务。
+      if (span.item.event) { bins.push(span); continue }
+      // 同一桶内各任务起点相差至多一个桶宽，跨度超出这个上界时只显示聚合预览。
+      const bin = span.item
+      if (bin.count > 1 && Number(bin.end - bin.start - (bin.representativeDuration ?? 0n)) > width) {
+        bins.push({ ...span, preview: true })
+        continue
+      }
       const bucket = Math.floor((span.start + phase) / width)
       if (span.end - span.start >= width || edges.has(bucket) || geometry.boundaries && (span.start !== Number(span.item.start - geometry.origin) || span.end !== Number(span.item.end - geometry.origin))) {
         bins.push(span)
