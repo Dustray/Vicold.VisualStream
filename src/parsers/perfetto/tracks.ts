@@ -10,7 +10,7 @@ export function buildTrackHierarchy(rows: SqlRow[]): RawTrack[] {
       if (!processes.has(parentId)) processes.set(parentId, { id: parentId, name: String(row.process_name || `进程 ${row.pid}`), subtitle: `PID ${row.pid}`, parentId: null, virtual: true })
     }
     const name = String(row.name || row.thread_name || (row.tid != null ? `线程 ${row.tid}` : row.type === 'legacy_chrome_global_instants' ? '全局瞬时事件' : `轨道 ${row.id}`))
-    return { id: Number(row.id), name, parentId, maxDepth: Math.max(0, Number(row.max_depth ?? 0)) }
+    return { id: Number(row.id), name, parentId, maxDepth: Math.max(0, Number(row.max_depth ?? 0)), ...(row.tid == null ? {} : { threadId: Number(row.tid) }) }
   })
   return [...processes.values(), ...tracks]
 }

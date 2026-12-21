@@ -5,7 +5,7 @@ export type SqlValue = bigint | number | string | Uint8Array | null
 export type SqlRow = Record<string, SqlValue>
 
 export interface TimeRange { start: Nanoseconds; end: Nanoseconds }
-export interface RawTrack { id: number; parentId: number | null; name: string; subtitle?: string; maxDepth?: number; virtual?: boolean }
+export interface RawTrack { id: number; parentId: number | null; name: string; threadId?: number; subtitle?: string; maxDepth?: number; virtual?: boolean }
 export interface RawSpan extends TimeRange {
   id: number
   trackId: number

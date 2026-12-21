@@ -85,7 +85,11 @@ export class MonokernelModel implements ComputeModelPlugin {
       const rank = rankMatch ? Number(rankMatch[1]) : null
       const device: DeviceResource = { id: `${sourceId}/device/${-processId - 1}`, label: `计算卡 ${rank ?? -processId - 1}`, rank, inferred: true, cus: [] }
       // 同 rank 的 device stages 进程轨道挂到该设备（decode steps 嵌套 stage + grid 全 CU 阶段）。
-      const stageTracks = [...stageProcessRank.entries()].filter(([_, stageRank]) => stageRank !== null && stageRank === rank).flatMap(([pid]) => stageTracksByProcess.get(pid) ?? [])
+      // 每个进程内沿用源线程编号，同一线程的主轨道和溢出轨道再按轨道 ID 排序。
+      const stageTracks = [...stageProcessRank.entries()]
+        .filter(([_, stageRank]) => stageRank !== null && stageRank === rank)
+        .flatMap(([pid]) => (stageTracksByProcess.get(pid) ?? []).sort((left, right) =>
+          (left.threadId ?? Number.MAX_SAFE_INTEGER) - (right.threadId ?? Number.MAX_SAFE_INTEGER) || left.id - right.id))
       if (stageTracks.length) {
         device.stageTracks = stageTracks.map(track => ({ id: track.id, name: track.name }))
         for (const track of stageTracks) stageTrackMap.set(track.id, device.id)

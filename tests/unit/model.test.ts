@@ -154,8 +154,10 @@ describe('Monokernel compute interpretation', () => {
     const raw = monoSource()
     raw.tracks = async () => [
       { id: -1, parentId: null, name: 'rank 0 (device stages)' },
-      { id: 20, parentId: -1, name: 'decode steps', maxDepth: 3 },
-      { id: 21, parentId: -1, name: 'grid (all CUs): first block start -> last block arrival' },
+      { id: 18, parentId: -1, name: 'auxiliary' },
+      { id: 19, parentId: -1, name: 'grid (all CUs): first block start -> last block arrival', threadId: 2 },
+      { id: 20, parentId: -1, name: 'decode steps', threadId: 1, maxDepth: 3 },
+      { id: 21, parentId: -1, name: 'decode steps', threadId: 1 },
       { id: -2, parentId: null, name: 'rank 0 (per-CU occupancy)' },
       { id: 10, parentId: -2, name: 'SE0.SH0.CU0 (80 blocks)' },
       { id: -3, parentId: null, name: 'rank 1 (per-CU occupancy)' },
@@ -164,7 +166,7 @@ describe('Monokernel compute interpretation', () => {
     const model = await new MonokernelModel().build(raw)
     expect(model.devices).toHaveLength(2)
     // stage 轨道挂到同 rank 的设备；进程占位轨道不收
-    expect(model.devices[0]!.stageTracks?.map(stage => stage.id)).toEqual([20, 21])
+    expect(model.devices[0]!.stageTracks?.map(stage => stage.id)).toEqual([20, 21, 19, 18])
     expect(model.devices[1]!.stageTracks).toBeUndefined()
     // stage 事件映射 deviceId（无 cuId），CU 事件正常
     raw.events = vi.fn(async () => ({

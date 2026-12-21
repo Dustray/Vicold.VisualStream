@@ -11,7 +11,7 @@ describe('Perfetto process and nested tracks', () => {
       { id: 2n, name: null, tid: 120n, thread_name: null, upid: 2n, pid: 101n, process_name: 'TP0', max_depth: 1n },
     ])
     expect(tracks.filter(track => track.virtual)).toHaveLength(2)
-    expect(tracks.find(track => track.id === 0)).toMatchObject({ parentId: -2, name: 'CPU scheduler', maxDepth: 2 })
+    expect(tracks.find(track => track.id === 0)).toMatchObject({ parentId: -2, name: 'CPU scheduler', threadId: 120, maxDepth: 2 })
     expect(tracks.find(track => track.id === 2)).toMatchObject({ parentId: -3, name: '线程 120' })
     const rows = trackRows('source', tracks, new Set())
     expect(rows.filter(row => row.trackIds.includes(0)).map(row => row.eventDepth)).toEqual([0, 1, 2])

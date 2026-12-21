@@ -48,6 +48,8 @@ test('unified rank and per-file rank filter sync timeline with upper views', asy
   await expect(trigger).toContainText('所有 Rank')
 
   const panel = await openRankFilter(page)
+  await expect(panel).not.toContainText('跨文件')
+  await expect(panel).not.toContainText('可任意组合对比')
   const unified = panel.getByRole('group', { name: '统一 Rank' })
   await expect(unified.getByRole('button')).toHaveText(['所有 Rank', 'Rank 0', 'Rank 1'])
   const perFile = panel.getByRole('group', { name: '按文件选择 Rank' })
@@ -56,7 +58,7 @@ test('unified rank and per-file rank filter sync timeline with upper views', asy
   const fileLabelColors = await perFile.locator('.rank-filter-filename').evaluateAll(elements => elements.map(element => getComputedStyle(element).borderLeftColor))
   expect(fileLabelColors).toEqual(fileColors)
 
-  // 左侧统一 Rank 0：两个文件各自的 Rank 0 同时显示，上方视图与时间轴同步。
+  // 右侧统一 Rank 0：两个文件各自的 Rank 0 同时显示，上方视图与时间轴同步。
   await unified.getByRole('button', { name: 'Rank 0', exact: true }).click()
   await expect(cards).toHaveCount(2)
   await expect(cards.nth(0)).toContainText('Rank 0')
@@ -81,7 +83,7 @@ test('unified rank and per-file rank filter sync timeline with upper views', asy
   await expect(tasks).not.toContainText('task_a_1')
   await expect(tasks).not.toContainText('task_b_1')
 
-  // 右侧逐文件选择：文件 A 的 Rank 0 + 文件 B 的 Rank 1，自由组合对比。
+  // 左侧逐文件选择：文件 A 的 Rank 0 + 文件 B 的 Rank 1，自由组合对比。
   await page.getByRole('button', { name: '资源矩阵', exact: true }).click()
   const customPanel = await openRankFilter(page)
   await customPanel.getByRole('group', { name: '统一 Rank' }).getByRole('button', { name: '所有 Rank', exact: true }).click()

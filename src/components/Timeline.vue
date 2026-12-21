@@ -812,15 +812,8 @@ onBeforeUnmount(() => {
     <div class="timeline-footer"><span><span class="tiny-dot" />{{ store.rows.length }} 条展示轨道 · {{ dense ? '悬停查看任务耗时' : '点击事件查看详情' }}</span><span>W / S 缩放<span class="footer-dot">·</span>A / D 平移<span class="footer-dot">·</span>右键 拖动<span class="footer-dot">·</span>左键 框选</span></div>
     <Teleport to="body">
       <div v-if="rankMenuOpen" ref="rankMenuElement" class="rank-filter-panel" role="dialog" aria-label="计算卡 Rank 过滤" :style="rankFilterStyle" @contextmenu.prevent @pointerdown.stop>
-        <div class="rank-filter-column">
-          <div class="rank-filter-heading"><span>统一 Rank</span><small>跨文件</small></div>
-          <div class="rank-filter-options" role="group" aria-label="统一 Rank">
-            <button type="button" class="rank-filter-option" :class="{ active: !store.deviceFilterActive }" :aria-pressed="!store.deviceFilterActive" @click="store.clearRankFilter()">所有 Rank</button>
-            <button v-for="rank in store.timelineRankOptions" :key="rank" type="button" class="rank-filter-option" :class="{ active: store.timelineRankFilter === rank }" :aria-pressed="store.timelineRankFilter === rank" @click="store.selectRankFilter(rank)">Rank {{ rank }}</button>
-          </div>
-        </div>
         <div class="rank-filter-column rank-filter-files">
-          <div class="rank-filter-heading"><span>各文件 Rank</span><small>可任意组合对比</small></div>
+          <div class="rank-filter-heading"><span>各文件 Rank</span></div>
           <div class="rank-filter-file-list" role="group" aria-label="按文件选择 Rank">
             <div v-for="group in store.rankFilterGroups" :key="group.sourceId" class="rank-filter-file">
               <span class="rank-filter-filename" :title="group.filename" :style="{ borderLeftColor: store.sourceColor(group.sourceId) }">{{ group.filename }}</span>
@@ -828,6 +821,13 @@ onBeforeUnmount(() => {
                 <button v-for="device in group.devices" :key="device.id" type="button" class="rank-filter-chip" :class="{ active: !store.deviceFilterActive || store.selectedDeviceIds.has(device.id) }" :aria-pressed="!store.deviceFilterActive || store.selectedDeviceIds.has(device.id)" :aria-label="`${group.filename} ${device.label}`" :title="device.title" @click="store.toggleDeviceFilter(device.id)">{{ device.label }}</button>
               </div>
             </div>
+          </div>
+        </div>
+        <div class="rank-filter-column">
+          <div class="rank-filter-heading"><span>统一 Rank</span></div>
+          <div class="rank-filter-options" role="group" aria-label="统一 Rank">
+            <button type="button" class="rank-filter-option" :class="{ active: !store.deviceFilterActive }" :aria-pressed="!store.deviceFilterActive" @click="store.clearRankFilter()">所有 Rank</button>
+            <button v-for="rank in store.timelineRankOptions" :key="rank" type="button" class="rank-filter-option" :class="{ active: store.timelineRankFilter === rank }" :aria-pressed="store.timelineRankFilter === rank" @click="store.selectRankFilter(rank)">Rank {{ rank }}</button>
           </div>
         </div>
       </div>
