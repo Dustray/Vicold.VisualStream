@@ -361,6 +361,9 @@ test('locating a CU event uses the event range while preserving an existing sele
   expect(selected.selection).not.toBeNull()
   expect(BigInt(selected.selection!.start)).toBeGreaterThan(BigInt(eventView.viewport.end))
 
+  // 资源矩阵默认折叠为缩略方格，先展开再按展开态网格尺寸定位 CU。
+  await page.getByRole('button', { name: '全部展开', exact: true }).click()
+  await expect(page.getByRole('button', { name: '全部折叠', exact: true })).toBeVisible()
   const grid = page.locator('.cu-grid-canvas')
   const gridWidth = await grid.evaluate(element => element.clientWidth)
   const columns = Math.max(4, Math.min(16, Math.floor((gridWidth + 6) / 80)))

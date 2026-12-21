@@ -50,8 +50,9 @@ function setupReplay() {
     lastPreset: playbackSpeeds.indexOf(defaultPlaybackSpeed),
   })
   const selectedSourceIds = ref(new Set<string>())
-  // 资源矩阵缩略视图：折叠的设备以纯色小方格显示 CU 状态。
-  const compactDevices = ref(new Set<string>())
+  // 资源矩阵默认折叠为缩略视图：仅记录用户主动展开的设备，新载入设备天然折叠。
+  const expandedDevices = ref(new Set<string>())
+  const compactDevices = computed(() => new Set(devices.value.filter(device => !expandedDevices.value.has(device.id)).map(device => device.id)))
   const timelineFocus = shallowRef<{ sourceId: string; trackId?: number; eventDepth?: number } | null>(null)
   const loading = ref(false)
   const progress = ref<ImportProgress>({ stage: '', fraction: 0 })
@@ -172,13 +173,13 @@ function setupReplay() {
   }
   // 资源矩阵设备折叠：单个设备切换；全部折叠 / 展开基于当前显示的设备集合。
   function toggleDeviceCompact(id: string): void {
-    const next = new Set(compactDevices.value)
+    const next = new Set(expandedDevices.value)
     if (next.has(id)) next.delete(id)
     else next.add(id)
-    compactDevices.value = next
+    expandedDevices.value = next
   }
   function setAllDevicesCompact(compact: boolean): void {
-    compactDevices.value = compact ? new Set(displayedDevices.value.map(device => device.id)) : new Set()
+    expandedDevices.value = compact ? new Set() : new Set(displayedDevices.value.map(device => device.id))
   }
   const totalTracks = computed(() => sources.value.reduce((total, source) => total + source.source.metadata.trackCount, 0))
   // 统一 Rank 过滤：默认 null 表示显示全部；选中某个 rank 时跨文件选中所有同 rank 设备。

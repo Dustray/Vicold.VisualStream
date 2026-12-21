@@ -68,22 +68,28 @@ test('timeline context menu sets an anchor, aligns another file and resets all t
   await expect(menu).toHaveCount(0)
   await expect(page.locator('.toast')).toContainText('已设为锚定点')
 
-  // 锚定线只画在第一个文件的行范围内。
+  // 锚定线只画在第一个文件的行范围内，并使用与书签区分开的青绿色。
   const lineCounts = await overlay.evaluate((canvas, args) => {
     const element = canvas as HTMLCanvasElement
     const ratio = element.width / element.getBoundingClientRect().width
     const context = element.getContext('2d')!
     const column = Math.round(args.x * ratio)
+    const isMint = (data: Uint8ClampedArray, index: number) => data[index]! < 180 && data[index + 1]! > 170 && data[index + 2]! > 140
     const count = (top: number, bottom: number) => {
       const data = context.getImageData(column - 1, Math.round(top * ratio), 3, Math.round((bottom - top) * ratio)).data
-      let amber = 0
-      for (let index = 0; index < data.length; index += 4) if (data[index]! > 170 && data[index + 1]! > 120 && data[index + 2]! < 170) amber++
-      return amber
+      let mint = 0
+      for (let index = 0; index < data.length; index += 4) if (isMint(data, index)) mint++
+      return mint
     }
-    return { first: count(31, 31 + 3 * 29), second: count(31 + 3 * 29 + 4, 31 + 6 * 29) }
+    // 标尺上锚定图钉（向上圆点 + 向下尖角）即使不在行范围内也应显示。
+    const ruler = context.getImageData(Math.round((args.x - 4) * ratio), Math.round(1 * ratio), Math.round(9 * ratio), Math.round(11 * ratio)).data
+    let rulerMint = 0
+    for (let index = 0; index < ruler.length; index += 4) if (isMint(ruler, index)) rulerMint++
+    return { first: count(31, 31 + 3 * 29), second: count(31 + 3 * 29 + 4, 31 + 6 * 29), rulerMint }
   }, { x: xAt(0.25) - box.x })
   expect(lineCounts.first).toBeGreaterThan(0)
   expect(lineCounts.second).toBe(0)
+  expect(lineCounts.rulerMint).toBeGreaterThan(0)
 
   await page.mouse.click(xAt(0.6), secondFileY, { button: 'right' })
   const secondMenu = page.getByRole('menu', { name: 'second.json 时间轴菜单' })

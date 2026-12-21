@@ -37,6 +37,16 @@ test('selection playback starts inside the selection, loops, pauses and restarts
   const selected = await project(page)
   expect(selected.loop).toBe(false)
   expect(selected.selection).not.toBeNull()
+  // 选区顶部居中绘制时长标签：采样字符像素（强调色不透明文字）。
+  const selectionCenter = 170 + plot * 0.61
+  await expect.poll(() => page.locator('.timeline-overlay').evaluate((element, x) => {
+    const canvas = element as HTMLCanvasElement
+    const ratio = canvas.width / canvas.getBoundingClientRect().width
+    const data = canvas.getContext('2d')!.getImageData(Math.round((x - 45) * ratio), Math.round(33 * ratio), Math.round(90 * ratio), Math.round(14 * ratio)).data
+    let text = 0
+    for (let index = 0; index < data.length; index += 4) if (data[index + 3]! > 200 && data[index + 2]! > 200) text++
+    return text
+  }, selectionCenter)).toBeGreaterThan(0)
   const start = Number(BigInt(selected.selection!.start)) / 1e6
   const end = Number(BigInt(selected.selection!.end)) / 1e6
   expect(Number(BigInt(selected.time)) / 1e6).toBeLessThan(start)

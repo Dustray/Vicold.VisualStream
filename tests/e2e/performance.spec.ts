@@ -104,6 +104,9 @@ test('CU selection repaints only changed cells and playback reuses the overview 
   await expect(page.locator('.summary-grid strong').first()).not.toHaveText('0')
   await expect(page.locator('.timeline-overview')).toHaveAttribute('aria-busy', 'false')
   await frames(page)
+  // 资源矩阵默认折叠，先展开以定位具体 CU 的展开态网格。
+  await page.getByRole('button', { name: '全部展开', exact: true }).click()
+  await frames(page)
   const original = await page.locator('.cu-grid-canvas').evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())
   await page.evaluate(() => Object.assign((window as unknown as { renderCounts: Counters }).renderCounts, { cuCells: 0, cuMeasurements: 0, cuResizes: 0, overviewFills: 0, overviewBlits: 0 }))
   await page.locator('.cu-grid-canvas').click({ position: { x: 25, y: 20 } })
@@ -148,6 +151,8 @@ for (const ratio of [1, 2]) {
       await openWorkspace(page)
       await expect(page.locator('.summary-grid strong').first()).not.toHaveText('0')
       await expect(page.locator('.timeline-overview')).toHaveAttribute('aria-busy', 'false')
+      await frames(page)
+      await page.getByRole('button', { name: '全部展开', exact: true }).click()
       await frames(page)
       const grid = page.locator('.cu-grid-canvas')
       const original = await grid.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())

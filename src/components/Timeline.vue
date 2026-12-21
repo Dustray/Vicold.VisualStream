@@ -485,10 +485,26 @@ function drawOverlay(): void {
     const right = toX(store.selection.end)
     canvas.fillStyle = themeColor('selection-fill', '#93b5ff18'); canvas.fillRect(left, ruler, right - left, height - ruler)
     canvas.strokeStyle = themeColor('selection-stroke', '#9abafa8a'); canvas.setLineDash([4, 3]); canvas.strokeRect(left + 0.5, ruler, right - left, height - ruler); canvas.setLineDash([])
+    if (right > gutter && left < width - 13) {
+      // 选区时长标签居中显示在选区顶部，样式与锚定点标签一致但使用选区强调色。
+      const label = `选区 ${formatTime(store.selection.end - store.selection.start)}`
+      canvas.font = '10px "Segoe UI", sans-serif'; canvas.textBaseline = 'middle'
+      const textWidth = canvas.measureText(label).width
+      const pillWidth = textWidth + 8
+      const labelLeft = Math.max(gutter + 2, Math.min(width - 13 - pillWidth, (left + right) / 2 - pillWidth / 2))
+      canvas.fillStyle = themeColor('surface-raised', '#1a263a')
+      canvas.beginPath(); canvas.roundRect(labelLeft, ruler + 2, pillWidth, 14, 3); canvas.fill()
+      canvas.fillStyle = themeColor('accent', '#c0d3ff'); canvas.fillText(label, labelLeft + 4, ruler + 9)
+    }
   }
   for (const bookmark of store.bookmarks) {
     const horizontal = toX(bookmark.time)
-    canvas.fillStyle = themeColor('warning', '#e1b77d'); canvas.beginPath(); canvas.moveTo(horizontal, 2); canvas.lineTo(horizontal + 4, 6); canvas.lineTo(horizontal, 10); canvas.lineTo(horizontal - 4, 6); canvas.closePath(); canvas.fill()
+    const color = themeColor('warning', '#e1b77d')
+    // 书签参考线贯穿所有轨道，使用半透明琥珀色以区别于播放头与锚定虚线。
+    canvas.strokeStyle = `${color}73`; canvas.lineWidth = 1
+    canvas.beginPath(); canvas.moveTo(Math.round(horizontal) + 0.5, ruler); canvas.lineTo(Math.round(horizontal) + 0.5, height); canvas.stroke()
+    // 书签标记为上下等宽的箭羽形（底部 V 形缺口），与锚定点图钉、播放头五边形区分。
+    canvas.fillStyle = color; canvas.beginPath(); canvas.moveTo(horizontal - 4, 1); canvas.lineTo(horizontal + 4, 1); canvas.lineTo(horizontal + 4, 12); canvas.lineTo(horizontal, 8.5); canvas.lineTo(horizontal - 4, 12); canvas.closePath(); canvas.fill()
   }
   const anchor = store.anchor
   const anchorRows = anchor && sourceSpans.value.get(anchor.sourceId)
@@ -496,11 +512,18 @@ function drawOverlay(): void {
     const { first, last } = anchorRows
     const horizontal = Math.round(toX(anchor.time)) + 0.5
     if (horizontal >= gutter && horizontal <= width - 13) {
+      // 锚定点使用青绿色图钉样式，与琥珀色菱形书签区分；标尺标记不随轨道滚动消失。
+      const color = themeColor('success', '#7fe0c0')
+      const markerX = horizontal - 0.5
+      canvas.fillStyle = color
+      canvas.beginPath(); canvas.arc(markerX, 5.2, 3.6, 0, Math.PI * 2); canvas.fill()
+      canvas.beginPath(); canvas.moveTo(markerX - 2.9, 7.6); canvas.lineTo(markerX + 2.9, 7.6); canvas.lineTo(markerX, 11.8); canvas.closePath(); canvas.fill()
+      canvas.fillStyle = themeColor('canvas-panel', '#121925')
+      canvas.beginPath(); canvas.arc(markerX, 5.2, 1.3, 0, Math.PI * 2); canvas.fill()
       // 锚定线只画在锚定点所属文件的行范围内，避免与其他文件的时间范围混淆。
       const top = Math.max(ruler, ruler + layout.value.top(first) - scrollTop.value)
       const bottom = Math.min(height, ruler + layout.value.top(last + 1) - scrollTop.value)
       if (bottom > top) {
-        const color = themeColor('warning', '#e1b77d')
         canvas.strokeStyle = color; canvas.lineWidth = 1.5; canvas.setLineDash([5, 3])
         canvas.beginPath(); canvas.moveTo(horizontal, top); canvas.lineTo(horizontal, bottom); canvas.stroke()
         canvas.setLineDash([]); canvas.lineWidth = 1
