@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { readFile, stat, writeTextFile } from '@tauri-apps/plugin-fs'
+import { open as openShell } from '@tauri-apps/plugin-shell'
 import { browserHost } from '../../src/host/browser'
 import { desktopHost } from '../../src/host/tauri'
 import { initializeHost, setWorkspaceHost, workspaceHost } from '../../src/host'
@@ -8,6 +9,7 @@ import { projectFileLimit, traceFileLimit } from '../../src/core/files'
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(), save: vi.fn() }))
 vi.mock('@tauri-apps/plugin-fs', () => ({ readFile: vi.fn(), stat: vi.fn(), writeTextFile: vi.fn() }))
+vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }))
 
 describe('workspace hosts', () => {
   beforeEach(() => {
@@ -25,9 +27,19 @@ describe('workspace hosts', () => {
     expect(workspaceHost().openTraceFiles).toBeUndefined()
     expect(workspaceHost().openProjectFile).toBeUndefined()
     expect(open).not.toHaveBeenCalled()
-    const extensionHost = { kind: 'vscode' as const, saveProjectFile: vi.fn().mockResolvedValue(true) }
+    const extensionHost = { kind: 'vscode' as const, openExternal: vi.fn().mockResolvedValue(undefined), saveProjectFile: vi.fn().mockResolvedValue(true) }
     setWorkspaceHost(extensionHost)
     expect(workspaceHost()).toBe(extensionHost)
+  })
+
+  it('opens external links through the browser window or desktop shell', async () => {
+    const openWindow = vi.fn()
+    vi.stubGlobal('window', { open: openWindow })
+    await browserHost.openExternal('https://example.com')
+    expect(openWindow).toHaveBeenCalledWith('https://example.com', '_blank', 'noopener,noreferrer')
+    vi.mocked(openShell).mockResolvedValue(undefined)
+    await desktopHost.openExternal('https://example.com')
+    expect(openShell).toHaveBeenCalledWith('https://example.com')
   })
 
   it('loads the desktop adapter only inside Tauri', async () => {

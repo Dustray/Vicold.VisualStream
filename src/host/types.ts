@@ -11,5 +11,6 @@ export interface WorkspaceHost {
   readonly window?: WorkspaceWindow
   openTraceFiles?: () => Promise<File[] | null>
   openProjectFile?: () => Promise<File | null>
+  openExternal(url: string): Promise<void>
   saveProjectFile(content: string, filename: string): Promise<boolean>
 }

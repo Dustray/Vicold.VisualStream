@@ -10,10 +10,10 @@ import { resolvedTheme, setThemePreference, themePreference } from '../core/them
     <Sun v-else-if="resolvedTheme === 'light'" :size="14" />
     <Moon v-else :size="14" />
     <select :value="themePreference" aria-label="界面主题" @change="setThemePreference(($event.target as HTMLSelectElement).value)">
-      <option value="classic">经典主题</option>
-      <option value="light">明亮主题</option>
-      <option value="dark">深暗主题</option>
       <option value="system">跟随系统</option>
+      <option value="light">明亮</option>
+      <option value="dark">深暗</option>
+      <option value="classic">经典</option>
     </select>
   </label>
 </template>

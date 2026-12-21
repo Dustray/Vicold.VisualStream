@@ -53,7 +53,7 @@ function locate(): void {
       </template>
       <template v-else>
         <div class="eyebrow">事件搜索</div><p v-if="store.searching || store.searchText.trim()" class="muted-description">{{ store.searching ? '正在查询原始记录…' : `找到 ${store.searchResults.length} 条记录，最多展示 100 条。` }}</p>
-        <button v-for="event in store.searchResults" :key="`${event.sourceId}-${event.id}`" class="search-result" :style="{ borderLeftColor: store.sourceColor(event.sourceId) }" @click="store.selectEvent(event); store.seek(event.start)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span><strong>{{ event.name }}</strong><small>{{ formatTime(event.start) }} · {{ formatTime(event.end - event.start) }}</small></span><ArrowUpRight :size="13" /></button>
+        <button v-for="event in store.searchResults" :key="`${event.sourceId}-${event.id}`" class="search-result" :style="{ borderLeftColor: store.sourceColor(event.sourceId) }" @click="store.selectEvent(event); store.seek(event.start)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span class="search-result-content"><strong>{{ event.name }}</strong><small>{{ formatTime(event.start) }} · {{ formatTime(event.end - event.start) }}</small></span><ArrowUpRight :size="13" /></button>
       </template>
     </div>
   </aside>

@@ -20,7 +20,7 @@ export async function openWorkspace(page: Page, kind: 'single' | 'dual' | 'all' 
   await importTraces(page, kind)
 }
 
-export async function openSettings(page: Page, section: '界面主题' | '会话设置' = '界面主题'): Promise<void> {
+export async function openSettings(page: Page, section: '基本设置' | '会话设置' | '快捷键' | '关于' = '基本设置'): Promise<void> {
   await page.getByRole('button', { name: '设置', exact: true }).click()
   await page.getByRole('tab', { name: section, exact: true }).click()
 }

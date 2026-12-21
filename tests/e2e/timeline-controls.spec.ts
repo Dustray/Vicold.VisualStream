@@ -165,6 +165,38 @@ test('held navigation stops for text focus, window blur and direct navigation wi
   expect(fitted.viewport.start).toBe('0')
 })
 
+test('search input releases keyboard shortcuts after Enter, Escape and canvas click', async ({ page }) => {
+  await ready(page)
+  const zoomIn = page.getByRole('button', { name: '放大时间轴', exact: true })
+  await zoomIn.click()
+  await zoomIn.click()
+  await expect(page.locator('.timeline-overlay')).toHaveAttribute('aria-busy', 'false')
+  const search = page.getByRole('textbox', { name: '搜索任务或事件' })
+  for (const release of ['Enter', 'Escape']) {
+    await search.focus()
+    await search.fill('TASK')
+    await expect(search).toBeFocused()
+    await page.keyboard.press(release)
+    await expect(search).not.toBeFocused()
+    const before = await project(page)
+    await page.keyboard.down('w')
+    await framesFor(page, 180)
+    await page.keyboard.up('w')
+    expect((await project(page)).viewport).not.toEqual(before.viewport)
+  }
+  await search.focus()
+  await search.fill('TASK')
+  await expect(search).toBeFocused()
+  const box = (await page.locator('.timeline-overlay').boundingBox())!
+  await page.mouse.click(box.x + box.width - 40, box.y + 90)
+  await expect(search).not.toBeFocused()
+  const before = await project(page)
+  await page.keyboard.down('w')
+  await framesFor(page, 180)
+  await page.keyboard.up('w')
+  expect((await project(page)).viewport).not.toEqual(before.viewport)
+})
+
 test('keyboard and wheel zoom keep the pointer time fixed independently of the playhead and selection', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))

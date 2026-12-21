@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { FocusScope } from 'reka-ui'
-import { Activity, ChartNoAxesColumn, ArrowDownToLine, Bookmark, ChevronsDownUp, ChevronsUpDown, ChevronDown, ChevronRight, CircleHelp, FolderOpen, Gauge, Grid2X2, Info, Layers3, LoaderCircle, Maximize2, Minimize2, Pause, Play, Plus, Repeat2, RotateCcw, Search, Settings2, ShieldCheck, SkipBack, SkipForward, Upload, Workflow, X } from 'lucide-vue-next'
+import { Activity, ChartNoAxesColumn, ArrowDownToLine, Bookmark, ChevronsDownUp, ChevronsUpDown, ChevronDown, ChevronRight, FolderOpen, Gauge, Grid2X2, Info, Layers3, LoaderCircle, Maximize2, Minimize2, Pause, Play, Plus, Repeat2, RotateCcw, Search, Settings2, SkipBack, SkipForward, Upload, Workflow, X } from 'lucide-vue-next'
 import Button from './components/ui/Button.vue'
 import CuGrid from './components/CuGrid.vue'
 import PerformancePanel from './components/PerformancePanel.vue'
@@ -43,8 +43,8 @@ const traceInput = ref<HTMLInputElement | null>(null)
 const projectInput = ref<HTMLInputElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
 const workspace = ref<HTMLDivElement | null>(null)
-const modal = ref<'help' | 'settings' | null>(null)
-const settingsTab = ref<'appearance' | 'session'>('appearance')
+const modal = ref<'settings' | null>(null)
+const settingsTab = ref<'appearance' | 'session' | 'shortcuts'>('appearance')
 const replayInfoExpanded = toRef(store.ui, 'replayInfoExpanded')
 const bookmarksExpanded = toRef(store.ui, 'bookmarksExpanded')
 const dragDepth = ref(0)
@@ -86,7 +86,7 @@ function stopKeyboardNavigation(): void {
 }
 function focusIn(event: FocusEvent): void { if (isTextTarget(event)) stopKeyboardNavigation() }
 
-function openSettings(tab: 'appearance' | 'session' = 'appearance'): void { settingsTab.value = tab; modal.value = 'settings' }
+function openSettings(tab: 'appearance' | 'session' | 'shortcuts' = 'appearance'): void { settingsTab.value = tab; modal.value = 'settings' }
 async function computeModelChanged(event: Event): Promise<void> { const select = event.target as HTMLSelectElement; await store.setComputeModel(select.value as ComputeModelId); select.value = store.computeModelId }
 async function filesSelected(event: Event): Promise<void> { const input = event.target as HTMLInputElement; const files = [...input.files ?? []]; input.value = ''; if (files.length) await store.importFiles(files) }
 async function projectSelected(event: Event): Promise<void> { const input = event.target as HTMLInputElement; const file = input.files?.[0]; input.value = ''; if (file) await sessions.openProject(file, props.session.id) }
@@ -174,7 +174,13 @@ function preventNativeSelection(event: Event): void { if (!isTextTarget(event) &
 function preventNativeDrag(event: DragEvent): void { if (!isTextTarget(event)) event.preventDefault() }
 function preventAutoScroll(event: MouseEvent): void { if (event.button === 1 && !isTextTarget(event)) event.preventDefault() }
 function preventPageZoom(event: WheelEvent): void { if (event.ctrlKey || event.metaKey) event.preventDefault() }
-function clearTextSelection(event: PointerEvent): void { stopKeyboardNavigation(); if (!isTextTarget(event) && !isCopyableTarget(event)) window.getSelection()?.removeAllRanges() }
+function clearTextSelection(event: PointerEvent): void {
+  stopKeyboardNavigation()
+  const target = eventElement(event)
+  const active = document.activeElement
+  if (!isTextTarget(event) && !target?.closest('.search-box') && active instanceof HTMLElement && active.matches('input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"]')) active.blur()
+  if (!isTextTarget(event) && !isCopyableTarget(event)) window.getSelection()?.removeAllRanges()
+}
 function selectAll(event: KeyboardEvent): void {
   if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'a' || event.isComposing || isTextTarget(event)) return
   event.preventDefault()
@@ -199,7 +205,7 @@ function keydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') { stopKeyboardNavigation(); if (modal.value) modal.value = null; else store.setSelection(null); return }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { stopKeyboardNavigation(); event.preventDefault(); searchInput.value?.focus(); return }
   if (isTextTarget(event) || modal.value || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) { stopKeyboardNavigation(); return }
-  if (event.key === '?') { modal.value = 'help'; return }
+  if (event.key === '?') { openSettings('shortcuts'); return }
   if (!store.displayedSources.length) return
   const key = event.key.toLowerCase()
   const target = eventElement(event)
@@ -242,7 +248,7 @@ onBeforeUnmount(() => { keyboardNavigation.cancel(); document.removeEventListene
       <div class="brand"><span class="brand-symbol"><Workflow :size="17" /></span><span>VisualStream</span></div>
       <div class="header-section"><span class="header-separator" aria-hidden="true">|</span><span class="mode-tag"><Layers3 :size="12" />{{ store.computeModelLabel }}</span></div>
       <SessionTabs />
-      <label class="search-box"><Search :size="14" /><input ref="searchInput" v-model="store.searchText" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="搜索任务或事件…" aria-label="搜索任务或事件" /><button v-if="store.searchText" class="icon-button" aria-label="清除搜索" @click="store.searchText = ''"><X :size="12" /></button><kbd v-else>Ctrl F</kbd></label>
+      <label class="search-box"><Search :size="14" /><input ref="searchInput" v-model="store.searchText" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="搜索任务或事件…" aria-label="搜索任务或事件" @keydown.enter.prevent.stop="searchInput?.blur()" @keydown.esc.prevent.stop="searchInput?.blur()" /><button v-if="store.searchText" class="icon-button" aria-label="清除搜索" @click="store.searchText = ''"><X :size="12" /></button><kbd v-else>Ctrl F</kbd></label>
       <div class="header-actions">
         <div class="header-action-group" role="group" aria-label="项目操作">
           <button class="icon-button" title="打开项目" aria-label="打开项目" :disabled="pickingFiles || store.loading" @click="chooseProjectFile()"><FolderOpen :size="16" /></button>
@@ -250,7 +256,6 @@ onBeforeUnmount(() => { keyboardNavigation.cancel(); document.removeEventListene
         </div>
         <span class="header-divider" aria-hidden="true" />
         <div class="header-action-group" role="group" aria-label="应用选项">
-          <button class="icon-button" title="快捷键与帮助" aria-label="快捷键与帮助" @click="modal = 'help'"><CircleHelp :size="16" /></button>
           <button class="icon-button" title="设置" aria-label="设置" :aria-expanded="modal === 'settings'" aria-haspopup="dialog" @click="openSettings()"><Settings2 :size="16" /></button>
         </div>
       </div>
@@ -308,9 +313,8 @@ onBeforeUnmount(() => { keyboardNavigation.cancel(); document.removeEventListene
     <div v-if="store.toast" class="toast" :class="store.toast.kind" :role="store.toast.kind === 'error' ? 'alert' : 'status'"><Activity :size="16" /><span>{{ store.toast.message }}</span><button class="icon-button" aria-label="关闭提示" @click="store.toast = null"><X :size="14" /></button></div>
     <div v-if="dragDepth > 0" class="drop-overlay"><div><Upload :size="38" /><h2>释放以导入 trace</h2><p>{{ store.computeModelLabel === '默认' ? 'Megakernel / Monokernel + Perfetto' : `${store.computeModelLabel} + Perfetto` }} · 支持多个计算卡来源</p></div></div>
 
-    <div v-if="modal" class="modal-backdrop" @pointerdown.self="modal = null"><FocusScope as-child loop trapped><section class="modal" :class="{ 'settings-modal': modal === 'settings' }" role="dialog" aria-modal="true" :aria-label="modal === 'help' ? '快捷键与帮助' : '设置'"><header><div><span class="eyebrow">VISUALSTREAM</span><h2>{{ modal === 'help' ? '探索重放工作台' : '设置' }}</h2></div><button class="icon-button" aria-label="关闭对话框" @click="modal = null"><X :size="18" /></button></header><div class="modal-body">
-      <template v-if="modal === 'help'"><p class="muted-description">载入 trace 后，用统一播放头联动资源矩阵、当前任务与时间轴。所有显示均来自记录，未采集的指标保持未知。</p><table class="shortcut-table"><tbody><tr><td>全局播放 / 暂停（文本框编辑时除外）</td><td><kbd>Space</kbd></td></tr><tr><td>以指针为中心平滑缩放</td><td><kbd>Ctrl / ⌘</kbd> + 滚轮</td></tr><tr><td>平移时间窗口</td><td>右键 / 中键拖动</td></tr><tr><td>创建统计选区</td><td>在轨道区按住左键拖动</td></tr><tr><td>以指针为中心小幅放大 / 缩小</td><td><kbd>W</kbd> / <kbd>S</kbd></td></tr><tr><td>调快 / 调慢重放速度</td><td><kbd>E</kbd> / <kbd>Q</kbd></td></tr><tr><td>向左 / 向右平移</td><td><kbd>A</kbd> / <kbd>D</kbd></td></tr><tr><td>精确定位时间</td><td>点击事件中的任意位置</td></tr><tr><td>前后事件边界</td><td><kbd>←</kbd> <kbd>→</kbd></td></tr><tr><td>适配全部 / 缩放选区</td><td><kbd>F</kbd> / <kbd>Z</kbd></td></tr><tr><td>设置循环入点 / 出点</td><td><kbd>I</kbd> / <kbd>O</kbd></td></tr><tr><td>添加时间书签</td><td><kbd>B</kbd></td></tr><tr><td>搜索任务</td><td><kbd>Ctrl / ⌘</kbd> + <kbd>F</kbd></td></tr></tbody></table><div class="notice"><ShieldCheck :size="15" />文件在本地浏览器内解析；重放显示采集时的活动，不是当前硬件监控。</div></template>
-      <SettingsPanel v-else :initial-tab="settingsTab" />
+    <div v-if="modal" class="modal-backdrop" @pointerdown.self="modal = null"><FocusScope as-child loop trapped><section class="modal settings-modal" role="dialog" aria-modal="true" aria-label="设置"><header><div><span class="eyebrow">VISUALSTREAM</span><h2>设置</h2></div><button class="icon-button" aria-label="关闭对话框" @click="modal = null"><X :size="18" /></button></header><div class="modal-body">
+      <SettingsPanel :initial-tab="settingsTab" />
     </div></section></FocusScope></div>
   </div>
 </template>

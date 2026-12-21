@@ -169,3 +169,20 @@ test('aligning an anchor repaints the timeline immediately without changing the 
   await expect.poll(() => pixel(5, 0.875)).toBe(empty)
   expect((await project(page)).viewport).toEqual(initial.viewport)
 })
+
+test('timeline context menu creates a selection matching the right-clicked operator', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('trace-input').setInputFiles([trace('operator.json', 25000, 30000)])
+  await expect(page.locator('.file-entry')).toHaveCount(1)
+  await expect(page.locator('.import-progress')).toHaveCount(0)
+  await expect(page.locator('.timeline-query-loading')).toHaveCount(0)
+  const overlay = page.locator('.timeline-overlay')
+  const box = (await overlay.boundingBox())!
+  // 默认模式第三行为原始轨道行（来源行 + 进程分组行 + 轨道行），算子绘制在轨道行。
+  await page.mouse.click(box.x + 170 + (box.width - 183) * 0.5, box.y + 31 + 2 * 29 + 14, { button: 'right' })
+  const menu = page.getByRole('menu', { name: 'operator.json 时间轴菜单' })
+  await expect(menu).toBeVisible()
+  await menu.getByRole('menuitem', { name: '以当前算子创建选区' }).click()
+  await expect(menu).toHaveCount(0)
+  expect((await project(page)).selection).toEqual({ start: '0', end: '30000000' })
+})

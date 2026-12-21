@@ -19,7 +19,8 @@ test('compact titlebar groups actions and settings support narrow windows and ke
   await expect(header.locator('.header-separator')).toHaveText('|')
   await expect(header.getByRole('combobox', { name: '界面主题' })).toHaveCount(0)
   await expect(header.getByRole('group', { name: '项目操作' }).getByRole('button')).toHaveCount(2)
-  await expect(header.getByRole('group', { name: '应用选项' }).getByRole('button')).toHaveCount(2)
+  await expect(header.getByRole('group', { name: '应用选项' }).getByRole('button')).toHaveCount(1)
+  await expect(header.getByRole('group', { name: '应用选项' }).getByRole('button', { name: '设置', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '缩放到选区', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '放大时间轴', exact: true })).toBeDisabled()
   await expect(page.getByRole('combobox', { name: '筛选计算卡', exact: true })).toHaveCount(0)
@@ -28,7 +29,7 @@ test('compact titlebar groups actions and settings support narrow windows and ke
   await openSettings(page)
   const dialog = page.getByRole('dialog', { name: '设置', exact: true })
   await expect(dialog).toHaveCSS('width', '760px')
-  const appearance = dialog.getByRole('tab', { name: '界面主题', exact: true })
+  const appearance = dialog.getByRole('tab', { name: '基础设置', exact: true })
   const session = dialog.getByRole('tab', { name: '会话设置', exact: true })
   await expect(appearance).toHaveAttribute('aria-selected', 'true')
   await expect(dialog.getByRole('combobox', { name: '界面主题' }).locator('option')).toHaveCount(4)
@@ -81,4 +82,43 @@ test('closing settings preserves the replay selection and alignment opens sessio
   await dialog.getByRole('button', { name: '关闭对话框', exact: true }).click()
   await page.screenshot({ path: '.local/screenshots/compact-workbench.png' })
   expect(errors).toEqual([])
+})
+
+test('shortcuts tab replaces the toolbar help button and opens with ?', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: '快捷键与帮助', exact: true })).toHaveCount(0)
+  await page.keyboard.press('?')
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('tab', { name: '快捷键', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const panel = dialog.getByRole('region', { name: '快捷键与操作' })
+  await expect(panel.locator('.shortcut-table')).toContainText('Space')
+  await expect(panel.locator('.shortcut-table')).toContainText('W / S')
+  await expect(panel).toContainText('文件在本地浏览器内解析')
+})
+
+test('about tab shows version, author and project address', async ({ page }) => {
+  await page.addInitScript(() => {
+    ;(window as unknown as { openedUrls: string[] }).openedUrls = []
+    window.open = ((url: string | URL) => { (window as unknown as { openedUrls: string[] }).openedUrls.push(String(url)); return null }) as typeof window.open
+  })
+  await page.goto('/')
+  await openSettings(page, '关于')
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+  await expect(dialog.getByRole('tab', { name: '关于', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const info = dialog.getByRole('region', { name: '程序信息' })
+  await expect(info).toContainText('VisualStream')
+  await expect(info.locator('.about-list')).toContainText('版本1.0.0')
+  await expect(info.locator('.about-list')).toContainText('作者Dustray')
+  const link = info.getByRole('link', { name: /github\.com\/Dustray\/VIcold\.VisualStream/ })
+  await expect(link).toHaveAttribute('href', 'https://github.com/Dustray/VIcold.VisualStream')
+  const license = info.getByRole('link', { name: /MIT \+ NO CLAUDE License \(MITNC-1\.0\)/ })
+  await expect(info.locator('.about-list')).toContainText('开源授权MIT + NO CLAUDE License (MITNC-1.0)')
+  await expect(license).toHaveAttribute('href', 'https://github.com/the-shop/mitnc')
+  await link.click()
+  await license.click()
+  expect(await page.evaluate(() => (window as unknown as { openedUrls: string[] }).openedUrls)).toEqual([
+    'https://github.com/Dustray/VIcold.VisualStream',
+    'https://github.com/the-shop/mitnc',
+  ])
 })

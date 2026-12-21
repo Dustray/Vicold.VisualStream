@@ -13,6 +13,15 @@ use tauri::Manager;
 use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
 
+#[cfg(windows)]
+mod snap_layout;
+#[cfg(windows)]
+mod startup_splash;
+
+struct StartupState {
+    splash: Mutex<Option<isize>>,
+}
+
 struct NativeEngineState {
     children: Mutex<HashMap<u32, CommandChild>>,
 }
@@ -72,6 +81,37 @@ fn native_engine_stop(app: AppHandle, port: u16) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn app_ready(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "主窗口不存在".to_string())?;
+    window.show().map_err(|error| format!("无法显示主窗口：{error}"))?;
+    let _ = window.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+fn startup_complete(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        if !window.is_visible().unwrap_or(false) {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(state) = app.try_state::<StartupState>() {
+            let hwnd = state.splash.lock().ok().and_then(|mut guard| guard.take());
+            if let Some(hwnd) = hwnd {
+                app.run_on_main_thread(move || startup_splash::close(hwnd))
+                    .map_err(|error| format!("无法关闭启动窗口：{error}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn cleanup(app: &AppHandle) {
     if let Some(state) = app.try_state::<NativeEngineState>() {
         if let Ok(mut children) = state.children.lock() {
@@ -91,7 +131,30 @@ pub fn run() {
         .manage(NativeEngineState {
             children: Mutex::new(HashMap::new()),
         })
+        .setup(|app| {
+            #[cfg(windows)]
+            {
+                let splash = match startup_splash::show() {
+                    Ok(hwnd) => Some(hwnd),
+                    Err(error) => {
+                        eprintln!("创建启动画面失败：{error}");
+                        None
+                    }
+                };
+                app.manage(StartupState {
+                    splash: Mutex::new(splash),
+                });
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Err(error) = snap_layout::install(&window) {
+                        eprintln!("初始化窗口贴靠布局失败：{error}");
+                    }
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            app_ready,
+            startup_complete,
             native_engine_start,
             native_engine_stop
         ])

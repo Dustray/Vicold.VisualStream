@@ -1,5 +1,6 @@
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { readFile, stat, writeTextFile } from '@tauri-apps/plugin-fs'
+import { open as openShell } from '@tauri-apps/plugin-shell'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { projectFileLimit, projectFileLimitMessage, traceFileLimit, traceFileLimitMessage } from '../core/files'
 import type { WorkspaceHost } from './types'
@@ -34,6 +35,7 @@ export const desktopHost: WorkspaceHost = {
     const path = await open({ title: '打开 VisualStream 项目', multiple: false, directory: false, filters: [{ name: 'VisualStream 项目', extensions: ['json'] }] })
     return path ? readPickedFile(path, projectFileLimit, projectFileLimitMessage) : null
   },
+  async openExternal(url) { await openShell(url) },
   async saveProjectFile(content, filename) {
     const path = await save({ title: '保存 VisualStream 项目', defaultPath: filename, filters: [{ name: 'VisualStream 项目', extensions: ['json'] }] })
     if (!path) return false

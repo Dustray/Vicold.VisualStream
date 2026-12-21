@@ -27,8 +27,10 @@ test('startup is empty and both file sections can collapse independently', async
   await session.getByRole('button', { name: /当前会话/ }).click()
   await expect(page.locator('#session-file-list')).toBeVisible()
   expect(resources.filter(url => /\/samples\/|\.perfetto-trace|\.wasm(?:$|\?)/.test(url))).toEqual([])
-  await page.getByRole('button', { name: '快捷键与帮助', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: '快捷键与帮助', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '设置', exact: true })
+  await dialog.getByRole('tab', { name: '快捷键', exact: true }).click()
+  await expect(dialog.locator('.shortcut-table')).toContainText('Space')
 })
 
 test('session cards locate file tracks without changing checkbox selection or playback position', async ({ page }) => {

@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Cpu, Palette, Settings2, ShieldCheck } from 'lucide-vue-next'
+import { Cpu, ExternalLink, Info, Keyboard, Palette, Settings2, ShieldCheck, Workflow } from 'lucide-vue-next'
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
+import packageInfo from '../../package.json'
 import Button from './ui/Button.vue'
 import ThemeSelect from './ThemeSelect.vue'
 import { parseMilliseconds } from '../core/time'
 import { enginePreference, isDesktopHost, setEnginePreference } from '../core/engine-preference'
+import { workspaceHost } from '../host'
 import { useReplayStore } from '../stores/replay'
 
-withDefaults(defineProps<{ initialTab?: 'appearance' | 'session' }>(), { initialTab: 'appearance' })
+const host = workspaceHost()
+const projectUrl = packageInfo.repository.url.replace(/\.git$/, '')
+const licenseName = 'MIT + NO CLAUDE License (MITNC-1.0)'
+const licenseUrl = 'https://github.com/the-shop/mitnc'
+function openLink(url: string): void { void host.openExternal(url) }
+withDefaults(defineProps<{ initialTab?: 'appearance' | 'session' | 'shortcuts' | 'about' }>(), { initialTab: 'appearance' })
 const store = useReplayStore()
 const timeInput = ref('')
 const customSpeed = ref('')
@@ -41,15 +48,16 @@ function offsetChanged(sourceId: string, event: Event): void {
 <template>
   <TabsRoot :default-value="initialTab" class="settings-panel">
     <TabsList class="settings-tabs" aria-label="设置分类">
-      <TabsTrigger value="appearance"><Palette :size="15" />界面主题</TabsTrigger>
+      <TabsTrigger value="appearance"><Palette :size="15" />基础设置</TabsTrigger>
       <TabsTrigger value="session"><Settings2 :size="15" />会话设置</TabsTrigger>
+      <TabsTrigger value="shortcuts"><Keyboard :size="15" />快捷键</TabsTrigger>
+      <TabsTrigger value="about"><Info :size="15" />关于</TabsTrigger>
     </TabsList>
     <TabsContent value="appearance" class="settings-tab-content">
       <div class="settings-appearance-row">
-        <div><h3>界面主题</h3></div>
+        <div><h3>主题</h3></div>
         <ThemeSelect />
       </div>
-      <p class="settings-description">主题选择会自动保存在当前设备。</p>
     </TabsContent>
     <TabsContent value="session" class="settings-tab-content">
       <template v-if="nativeAvailable">
@@ -82,6 +90,27 @@ function offsetChanged(sourceId: string, event: Event): void {
       <div class="section-label">导入诊断</div>
       <p v-for="message in store.diagnostics" :key="message" class="diagnostic-item">{{ message }}</p>
       <p v-if="!store.diagnostics.length" class="settings-description">暂无导入诊断。</p>
+    </TabsContent>
+    <TabsContent value="shortcuts" class="settings-tab-content">
+      <section class="shortcuts-panel" aria-label="快捷键与操作">
+        <p class="muted-description">载入 trace 后，用统一播放头联动资源矩阵、当前任务与时间轴。所有显示均来自记录，未采集的指标保持未知。</p>
+        <table class="shortcut-table"><tbody><tr><td>全局播放 / 暂停（文本框编辑时除外）</td><td><kbd>Space</kbd></td></tr><tr><td>以指针为中心平滑缩放</td><td><kbd>Ctrl / ⌘</kbd> + 滚轮</td></tr><tr><td>平移时间窗口</td><td>右键 / 中键拖动</td></tr><tr><td>创建统计选区</td><td>在轨道区按住左键拖动</td></tr><tr><td>以指针为中心小幅放大 / 缩小</td><td><kbd>W</kbd> / <kbd>S</kbd></td></tr><tr><td>调快 / 调慢重放速度</td><td><kbd>E</kbd> / <kbd>Q</kbd></td></tr><tr><td>向左 / 向右平移</td><td><kbd>A</kbd> / <kbd>D</kbd></td></tr><tr><td>精确定位时间</td><td>点击事件中的任意位置</td></tr><tr><td>前后事件边界</td><td><kbd>←</kbd> <kbd>→</kbd></td></tr><tr><td>适配全部 / 缩放选区</td><td><kbd>F</kbd> / <kbd>Z</kbd></td></tr><tr><td>设置循环入点 / 出点</td><td><kbd>I</kbd> / <kbd>O</kbd></td></tr><tr><td>添加时间书签</td><td><kbd>B</kbd></td></tr><tr><td>搜索任务</td><td><kbd>Ctrl / ⌘</kbd> + <kbd>F</kbd></td></tr></tbody></table>
+        <div class="notice"><ShieldCheck :size="15" />文件在本地浏览器内解析；重放显示采集时的活动，不是当前硬件监控。</div>
+      </section>
+    </TabsContent>
+    <TabsContent value="about" class="settings-tab-content">
+      <section class="about-panel" aria-label="程序信息">
+        <div class="about-brand">
+          <span class="about-mark"><Workflow :size="24" /></span>
+          <div><h3>VisualStream</h3><p>推理重放与性能分析工作台</p></div>
+        </div>
+        <dl class="about-list">
+          <div><dt>版本</dt><dd>{{ packageInfo.version }}</dd></div>
+          <div><dt>作者</dt><dd>{{ packageInfo.author }}</dd></div>
+          <div><dt>项目地址</dt><dd><a :href="projectUrl" target="_blank" rel="noreferrer noopener" @click.prevent="openLink(projectUrl)">{{ projectUrl }}<ExternalLink :size="12" /></a></dd></div>
+          <div><dt>开源授权</dt><dd><a :href="licenseUrl" target="_blank" rel="noreferrer noopener" @click.prevent="openLink(licenseUrl)">{{ licenseName }}<ExternalLink :size="12" /></a></dd></div>
+        </dl>
+      </section>
     </TabsContent>
   </TabsRoot>
 </template>
