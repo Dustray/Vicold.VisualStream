@@ -22,8 +22,8 @@ async function expectGenericViews(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: 'CU 利用率', exact: true })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: '筛选计算卡', exact: true })).toHaveCount(0)
   await expect(page.locator('.device-section')).toHaveCount(0)
-  await expect(page.getByRole('combobox', { name: '全局概览指标', exact: true })).toHaveValue('density')
-  await expect(page.getByRole('combobox', { name: '全局概览指标', exact: true }).locator('option')).toHaveCount(1)
+  await expect(page.getByRole('group', { name: '概览指标', exact: true })).toHaveCount(0)
+  await expect(page.locator('.overview-metric-single')).toHaveText('任务密度')
 }
 
 test('default mode replays the original Megakernel tracks, selects events and keeps selection controls', async ({ page }) => {

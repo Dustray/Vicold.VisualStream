@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlignHorizontalDistributeCenter, Anchor, Bookmark, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Crosshair, Expand, Focus, ListFilter, LoaderCircle, Maximize2, Minimize2, Minus, Pause, Play, Plus, Repeat2, RotateCcw, SkipBack, SkipForward } from 'lucide-vue-next'
-import { duration, formatTime } from '../core/time'
+import { duration, formatTime, OVERVIEW_BUCKETS } from '../core/time'
 import { operatorColor as eventColor, operatorOpacity, resolvedTheme, themeColor } from '../core/theme'
 import type { ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
 import { useReplayStore } from '../stores/replay'
@@ -81,6 +81,13 @@ const overviewSummary = computed(() => {
   if (store.overviewActivityError) return '统计失败，切换后重试'
   if (!store.overviewActivity.length || !overviewCapacity.value) return '暂无数据 · 0–100%'
   return `全程 ${(Number(overviewBusy.value) / Number(overviewCapacity.value) * 100).toFixed(2)}% · 0–100%`
+})
+const overviewMetricTitle = computed(() => {
+  if (store.overviewMetric === 'density') return '按原始轨道统计区间事件数量，独立于当前选区。'
+  const description = '任务利用率按每段时间内各 CU 的活动时间并集计算，纵轴固定为 0–100%；统计所有计算卡，独立于当前选区和卡筛选。'
+  if (store.overviewActivityError) return `${description} ${store.overviewActivityError}`
+  if (store.overviewActivityLoading || !store.overviewActivity.length || !overviewCapacity.value) return description
+  return `${description} ${overviewSummary.value}（${overviewBusy.value} / ${overviewCapacity.value} CU·ns）`
 })
 const overviewTooltip = computed(() => {
   const bin = overviewHover.value && store.overviewActivity[overviewHover.value.index]
@@ -182,7 +189,7 @@ async function copyOperatorNameFromMenu(): Promise<void> {
       area.remove()
       if (!copied) throw new Error('浏览器拒绝写入剪贴板')
     }
-    store.notify(`已复制算子名称：${name}`)
+    store.notify(`已复制名称：${name}`)
   } catch (error) { store.notify(`复制失败：${error instanceof Error ? error.message : String(error)}`, 'error') }
 }
 function setAnchorFromMenu(): void {
@@ -520,7 +527,18 @@ function drawOverlay(): void {
       canvas.beginPath(); canvas.moveTo(markerX - 2.9, 7.6); canvas.lineTo(markerX + 2.9, 7.6); canvas.lineTo(markerX, 11.8); canvas.closePath(); canvas.fill()
       canvas.fillStyle = themeColor('canvas-panel', '#121925')
       canvas.beginPath(); canvas.arc(markerX, 5.2, 1.3, 0, Math.PI * 2); canvas.fill()
-      // 锚定线只画在锚定点所属文件的行范围内，避免与其他文件的时间范围混淆。
+      // 其他文件行范围内也显示灰色锚定虚线，便于对照；锚定点所属文件保持青绿色主色。
+      const muted = themeColor('canvas-muted', '#8290a6')
+      for (const [sourceId, span] of sourceSpans.value) {
+        if (sourceId === anchor.sourceId) continue
+        const spanTop = Math.max(ruler, ruler + layout.value.top(span.first) - scrollTop.value)
+        const spanBottom = Math.min(height, ruler + layout.value.top(span.last + 1) - scrollTop.value)
+        if (spanBottom <= spanTop) continue
+        canvas.strokeStyle = muted; canvas.lineWidth = 1.5; canvas.setLineDash([5, 3])
+        canvas.beginPath(); canvas.moveTo(horizontal, spanTop); canvas.lineTo(horizontal, spanBottom); canvas.stroke()
+        canvas.setLineDash([]); canvas.lineWidth = 1
+      }
+      // 锚定点所属文件行范围内绘制青绿色锚定线。
       const top = Math.max(ruler, ruler + layout.value.top(first) - scrollTop.value)
       const bottom = Math.min(height, ruler + layout.value.top(last + 1) - scrollTop.value)
       if (bottom > top) {
@@ -556,17 +574,21 @@ function drawOverviewBase(canvas: CanvasRenderingContext2D, canvasWidth: number)
       const capacity = (bin.end - bin.start) * BigInt(store.cus.length)
       const ratio = capacity > 0n ? Math.max(0, Math.min(1, Number(bin.busyDuration) / Number(capacity))) : 0
       const left = gutter + Number(bin.start - store.bounds.start) / full * chartWidth
-      const barWidth = Number(bin.end - bin.start) / full * chartWidth
-      canvas.fillStyle = themeColor('success', '#439c86'); canvas.fillRect(left, 27 - ratio * 20, Math.max(1, barWidth - 1), ratio * 20)
+      const slot = Number(bin.end - bin.start) / full * chartWidth
+      // 概览柱宽收细到不超过 3px，并居中于对应时间桶，避免宽屏下柱子过粗。
+      const barWidth = Math.max(1, Math.min(3, Math.round(slot * 0.5)))
+      canvas.fillStyle = themeColor('success', '#439c86'); canvas.fillRect(left + (slot - barWidth) / 2, 27 - ratio * 20, barWidth, ratio * 20)
     }
   } else {
-    const values = new Array<number>(180).fill(0)
-    for (const bin of store.overview) { const index = Math.max(0, Math.min(179, Math.floor(Number(bin.start - store.bounds.start) / full * 180))); values[index]! += bin.count }
+    const values = new Array<number>(OVERVIEW_BUCKETS).fill(0)
+    for (const bin of store.overview) { const index = Math.max(0, Math.min(OVERVIEW_BUCKETS - 1, Math.floor(Number(bin.start - store.bounds.start) / full * OVERVIEW_BUCKETS))); values[index]! += bin.count }
     const maximum = Math.max(1, ...values)
+    const slot = chartWidth / values.length
+    const barWidth = Math.max(1, Math.min(3, Math.round(slot * 0.5)))
     for (const [index, value] of values.entries()) {
       canvas.fillStyle = themeColor('accent', '#415d88')
       const barHeight = Math.log1p(value) / Math.log1p(maximum) * 20
-      canvas.fillRect(gutter + index * chartWidth / values.length, 27 - barHeight, Math.max(1, chartWidth / values.length - 1), barHeight)
+      canvas.fillRect(gutter + (index + 0.5) * slot - barWidth / 2, 27 - barHeight, barWidth, barHeight)
     }
   }
 }
@@ -877,12 +899,12 @@ onBeforeUnmount(() => {
     <div class="timeline-overview-strip">
       <canvas ref="overviewCanvas" class="timeline-overview" height="34" role="img" :aria-label="`${store.overviewMetric === 'density' ? '全局任务密度' : '全局任务利用率'}与可视窗口，可拖动边缘缩放`" :aria-busy="store.overviewActivityLoading" @pointerdown="overviewDown" @pointermove="overviewMove" @pointerup="overviewUp" @pointercancel="overviewUp" @pointerleave="overviewHover = null" />
       <div class="timeline-overview-controls">
-        <select v-model="store.overviewMetric" aria-label="全局概览指标" :title="store.supportsCu ? '任务利用率按每段时间内各 CU 的活动时间并集计算，纵轴固定为 0–100%；统计所有计算卡，独立于当前选区和卡筛选。' : '按原始轨道统计区间事件数量，独立于当前选区。'">
-          <option value="density">全局任务密度</option>
-          <option v-if="store.supportsCu" value="utilization">全局任务利用率</option>
-        </select>
-        <span v-if="store.overviewMetric === 'utilization'" class="timeline-overview-summary" :title="store.overviewActivityError ?? `${overviewBusy} / ${overviewCapacity} CU·ns`">{{ overviewSummary }}</span>
-        <span v-else>事件数量 · 对数刻度</span>
+        <div v-if="store.supportsCu" class="overview-metric-switch" role="group" aria-label="概览指标" :title="overviewMetricTitle">
+          <span class="overview-metric-thumb" :class="{ right: store.overviewMetric === 'density' }" aria-hidden="true" />
+          <button type="button" class="overview-metric-option" :class="{ active: store.overviewMetric === 'utilization' }" :aria-pressed="store.overviewMetric === 'utilization'" @click="store.overviewMetric = 'utilization'">任务利用率</button>
+          <button type="button" class="overview-metric-option" :class="{ active: store.overviewMetric === 'density' }" :aria-pressed="store.overviewMetric === 'density'" @click="store.overviewMetric = 'density'">任务密度</button>
+        </div>
+        <span v-else class="overview-metric-single" :title="overviewMetricTitle">任务密度</span>
       </div>
       <div v-if="overviewTooltip" class="canvas-tooltip overview-tooltip" :style="{ left: `${overviewTooltip.left}px` }"><strong>{{ overviewTooltip.label }}</strong><span>{{ overviewTooltip.description }}</span></div>
     </div>
@@ -900,7 +922,7 @@ onBeforeUnmount(() => {
       <div v-if="contextMenu && contextMenuState" ref="menuElement" class="timeline-context-menu" role="menu" :aria-label="`${contextMenuState.filename} 时间轴菜单`" :style="contextMenuStyle" @contextmenu.prevent @pointerdown.stop>
         <div class="timeline-context-menu-caption"><strong :title="contextMenuState.filename" :style="{ borderLeftColor: contextMenuState.color }">{{ contextMenuState.filename }}</strong><span>{{ formatTime(contextMenu.time, 2) }}</span></div>
         <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item" @click="createSelectionFromMenu"><Focus :size="14" /><span>以当前算子创建选区</span></button>
-        <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item" @click="copyOperatorNameFromMenu"><Copy :size="14" /><span>复制算子名称</span></button>
+        <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item" @click="copyOperatorNameFromMenu"><Copy :size="14" /><span>复制名称</span></button>
         <button v-if="contextMenuState.primary" type="button" role="menuitem" class="timeline-context-menu-item" @click="setAnchorFromMenu"><Anchor :size="14" /><span>设为锚定点</span><kbd v-if="store.anchor">当前 {{ formatTime(store.anchor.time, 2) }}</kbd></button>
         <button v-else type="button" role="menuitem" class="timeline-context-menu-item" :disabled="!contextMenuState.canAlign" :title="contextMenuState.canAlign ? '把当前文件在此时间点的内容对齐到锚定点' : '请先在任意文件上设置锚定点'" @click="alignFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>对齐锚定点</span><kbd v-if="store.anchor">{{ formatTime(store.anchor.time, 2) }}</kbd></button>
         <div class="timeline-context-menu-divider" />

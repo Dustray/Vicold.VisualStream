@@ -2,6 +2,8 @@ import type { TimeRange } from './types'
 
 export const NS_PER_MS = 1_000_000n
 export const NS_PER_SECOND = 1_000_000_000n
+// 全局概览柱状图的时间桶数量：配合较细柱宽保持足够横向密度。
+export const OVERVIEW_BUCKETS = 360
 export function timeBuckets(range: TimeRange, buckets: number): TimeRange[] {
   const span = range.end - range.start
   if (span <= 0n || !Number.isFinite(buckets) || buckets < 1) return []

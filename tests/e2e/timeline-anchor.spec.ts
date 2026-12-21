@@ -68,7 +68,7 @@ test('timeline context menu sets an anchor, aligns another file and resets all t
   await expect(menu).toHaveCount(0)
   await expect(page.locator('.toast')).toContainText('已设为锚定点')
 
-  // 锚定线只画在第一个文件的行范围内，并使用与书签区分开的青绿色。
+  // 锚定线在锚定点文件为青绿色，其他文件为灰色虚线。
   const lineCounts = await overlay.evaluate((canvas, args) => {
     const element = canvas as HTMLCanvasElement
     const ratio = element.width / element.getBoundingClientRect().width
@@ -78,8 +78,12 @@ test('timeline context menu sets an anchor, aligns another file and resets all t
     const count = (top: number, bottom: number) => {
       const data = context.getImageData(column - 1, Math.round(top * ratio), 3, Math.round((bottom - top) * ratio)).data
       let mint = 0
-      for (let index = 0; index < data.length; index += 4) if (isMint(data, index)) mint++
-      return mint
+      let painted = 0
+      for (let index = 0; index < data.length; index += 4) {
+        if (data[index + 3]! > 100) painted++
+        if (isMint(data, index)) mint++
+      }
+      return { mint, painted }
     }
     // 标尺上锚定图钉（向上圆点 + 向下尖角）即使不在行范围内也应显示。
     const ruler = context.getImageData(Math.round((args.x - 4) * ratio), Math.round(1 * ratio), Math.round(9 * ratio), Math.round(11 * ratio)).data
@@ -87,8 +91,9 @@ test('timeline context menu sets an anchor, aligns another file and resets all t
     for (let index = 0; index < ruler.length; index += 4) if (isMint(ruler, index)) rulerMint++
     return { first: count(31, 31 + 3 * 29), second: count(31 + 3 * 29 + 4, 31 + 6 * 29), rulerMint }
   }, { x: xAt(0.25) - box.x })
-  expect(lineCounts.first).toBeGreaterThan(0)
-  expect(lineCounts.second).toBe(0)
+  expect(lineCounts.first.mint).toBeGreaterThan(0)
+  expect(lineCounts.second.mint).toBe(0)
+  expect(lineCounts.second.painted).toBeGreaterThan(0)
   expect(lineCounts.rulerMint).toBeGreaterThan(0)
 
   await page.mouse.click(xAt(0.6), secondFileY, { button: 'right' })
@@ -209,8 +214,8 @@ test('timeline context menu copies the right-clicked operator name', async ({ pa
   await page.mouse.click(box.x + 170 + (box.width - 183) * 0.5, box.y + 31 + 2 * 29 + 14, { button: 'right' })
   const menu = page.getByRole('menu', { name: 'copy-op.json 时间轴菜单' })
   await expect(menu).toBeVisible()
-  await menu.getByRole('menuitem', { name: '复制算子名称' }).click()
+  await menu.getByRole('menuitem', { name: '复制名称' }).click()
   await expect(menu).toHaveCount(0)
-  await expect(page.locator('.toast')).toContainText('已复制算子名称：copy-op.json')
+  await expect(page.locator('.toast')).toContainText('已复制名称：copy-op.json')
   expect(await page.evaluate(() => (window as unknown as { copiedText: string }).copiedText)).toBe('copy-op.json')
 })

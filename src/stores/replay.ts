@@ -2,7 +2,7 @@ import { computed, inject, markRaw, onScopeDispose, provide, reactive, ref, shal
 import { defineStore, storeToRefs, type Pinia } from 'pinia'
 import { ComputeModelRegistry } from '../core/registry'
 import { WorkerTraceSource } from '../core/worker-source'
-import { clampTime, duration, fitRange, formatTime, timeBuckets } from '../core/time'
+import { clampTime, duration, fitRange, formatTime, OVERVIEW_BUCKETS, timeBuckets } from '../core/time'
 import { persistProject } from '../core/project'
 import { defaultPlaybackSpeed, playbackSpeeds, stepPlaybackSpeed } from '../core/playback-speed'
 import { readHistoryFile } from '../core/file-history'
@@ -612,7 +612,7 @@ function setupReplay() {
     if (initialOverviewPending) return
     const version = ++overviewVersion
     try {
-      const bins = (await Promise.all(selectedSources.value.map(source => source.density({ ...source.range, buckets: 180 })))).flat()
+      const bins = (await Promise.all(selectedSources.value.map(source => source.density({ ...source.range, buckets: OVERVIEW_BUCKETS })))).flat()
       if (version === overviewVersion) overview.value = bins
     } catch (error) { if (version === overviewVersion) notify(String(error), 'error') }
   }
@@ -624,9 +624,9 @@ function setupReplay() {
     overviewActivityLoading.value = true
     overviewActivityError.value = null
     try {
-      const results = await Promise.all(models.map(source => source.activity(range, 180)))
+      const results = await Promise.all(models.map(source => source.activity(range, OVERVIEW_BUCKETS)))
       if (version !== overviewActivityVersion) return
-      const bins = timeBuckets(range, 180).map(bin => ({ ...bin, busyDuration: 0n }))
+      const bins = timeBuckets(range, OVERVIEW_BUCKETS).map(bin => ({ ...bin, busyDuration: 0n }))
       for (const result of results) for (const [index, bin] of result.entries()) bins[index]!.busyDuration += bin.busyDuration
       overviewActivity.value = bins
     } catch (error) { if (version === overviewActivityVersion) overviewActivityError.value = error instanceof Error ? error.message : String(error) }
@@ -857,6 +857,7 @@ function setupReplay() {
   }
   function addBookmark(): void { bookmarks.value = [...bookmarks.value, { id: crypto.randomUUID(), time: currentTime.value, label: `标记 ${bookmarks.value.length + 1}` }]; notify(`已标记 ${formatTime(currentTime.value)}`) }
   function removeBookmark(id: string): void { bookmarks.value = bookmarks.value.filter(bookmark => bookmark.id !== id) }
+  function clearBookmarks(): void { bookmarks.value = [] }
   function refreshAfterOffsetChange(resetViewport = false): void {
     initialOverviewPending = false
     clock.pause()
@@ -997,7 +998,7 @@ function setupReplay() {
     notify('项目布局、书签、时钟偏移与播放位置已恢复')
   }
 
-  return { timelineCache, loadInitialOverview, releaseViewCache, sourceColor, sourceColorByFingerprint, deviceColor, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, rankFilterGroups, rankFilterLabel, rankFilterTitle, selectedDeviceIds, deviceFilterActive, selectRankFilter, clearRankFilter, selectDeviceFilter, toggleDeviceFilter, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, anchor, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, clearHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, setOffset, setAnchor, alignToAnchor, resetAlignment, notify, saveProject, restoreProject }
+  return { timelineCache, loadInitialOverview, releaseViewCache, sourceColor, sourceColorByFingerprint, deviceColor, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, rankFilterGroups, rankFilterLabel, rankFilterTitle, selectedDeviceIds, deviceFilterActive, selectRankFilter, clearRankFilter, selectDeviceFilter, toggleDeviceFilter, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, anchor, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, clearHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, clearBookmarks, setOffset, setAnchor, alignToAnchor, resetAlignment, notify, saveProject, restoreProject }
 }
 
 export function createReplayStore(id: string, pinia?: Pinia) { return defineStore(`replay:${id}`, setupReplay)(pinia) }

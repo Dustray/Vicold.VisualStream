@@ -120,7 +120,7 @@ test('CU selection repaints only changed cells and playback reuses the overview 
   expect(selection.cuResizes).toBe(0)
   expect(selection.cuMeasurements).toBe(0)
 
-  await page.getByRole('combobox', { name: '全局概览指标' }).selectOption('density')
+  await page.getByRole('button', { name: '任务密度', exact: true }).click()
   await frames(page)
   await page.evaluate(() => Object.assign((window as unknown as { renderCounts: Counters }).renderCounts, { overviewFills: 0, overviewBlits: 0, cuResizes: 0 }))
   await page.getByRole('button', { name: '播放重放', exact: true }).click()

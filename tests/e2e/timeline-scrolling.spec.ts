@@ -47,7 +47,7 @@ async function prepare(page: Page): Promise<void> {
   await expect(page.locator('.sidebar-info')).toContainText('128,200')
   await expect(page.locator('.import-progress')).toHaveCount(0)
   await expect(page.locator('.timeline-query-loading')).toHaveCount(0)
-  await expect(page.locator('.timeline-overview-summary')).toContainText('全程 63.66%')
+  await expect(page.locator('.overview-metric-switch')).toHaveAttribute('title', /全程 63\.66%/)
 }
 
 async function scrollFrames(page: Page, direction: 'vertical' | 'horizontal', frames: number): Promise<{ queries: number; painted: number[] }> {
