@@ -85,6 +85,7 @@ function setupReplay() {
   const bookmarks = ref<Bookmark[]>([])
   // 多文件对齐锚点：记录在任意文件上选定的时间点，其余文件按该点整体偏移。
   const anchor = ref<{ sourceId: string; time: bigint } | null>(null)
+  const anchorBlock = ref<{ sourceId: string; start: bigint; end: bigint } | null>(null)
   const expandedGroups = ref(new Set<string>())
   const collapsedTracks = ref(new Set<string>())
   const searchText = ref('')
@@ -104,6 +105,8 @@ function setupReplay() {
   let projectGeneration = 0
   const openingSources = new Set<WorkerTraceSource>()
   let importAbort: AbortController | null = null
+  let importActive = false
+  const importQueue: Array<{ files: File[]; replace: boolean; resolve: () => void }> = []
   let loadGeneration = 0
   let activeGeneration = 0
   let activeVersion = 0
@@ -321,6 +324,7 @@ function setupReplay() {
     ui.utilizationScope = 'full'
     bookmarks.value = []
     anchor.value = null
+    anchorBlock.value = null
     searchResults.value = []
     searchText.value = ''
     searchVersion++
@@ -352,6 +356,7 @@ function setupReplay() {
     importAbort?.abort()
     for (const source of openingSources) source.close()
     openingSources.clear()
+    while (importQueue.length) importQueue.shift()!.resolve()
     statisticsQuery.cancel()
     if (toastTimer) clearTimeout(toastTimer)
     stopZoom()
@@ -449,9 +454,34 @@ function setupReplay() {
     }
   }
 
-  async function importFiles(files: File[], replace = false): Promise<void> {
-    if (disposed || !files.length) return
-    importAbort?.abort()
+  // 逐个拖入文件时按先进先出排队，避免后一个文件中断尚未完成的解析。
+  function importFiles(files: File[], replace = false): Promise<void> {
+    if (disposed || !files.length) return Promise.resolve()
+    if (replace) {
+      // 替换模式丢弃尚未开始的排队请求，保留当前正在执行的批次不中断。
+      while (importQueue.length) importQueue.shift()!.resolve()
+    }
+    return new Promise<void>(resolve => {
+      importQueue.push({ files, replace, resolve })
+      if (!importActive) void drainImportQueue()
+    })
+  }
+  async function drainImportQueue(): Promise<void> {
+    if (importActive || disposed) return
+    importActive = true
+    try {
+      while (importQueue.length && !disposed) {
+        const job = importQueue.shift()!
+        try { await runImport(job.files, job.replace) }
+        finally { job.resolve() }
+      }
+    } finally {
+      importActive = false
+      if (importQueue.length && !disposed) void drainImportQueue()
+    }
+  }
+  async function runImport(files: File[], replace: boolean): Promise<void> {
+    if (disposed) return
     for (const source of openingSources) source.close()
     openingSources.clear()
     importAbort = new AbortController()
@@ -460,6 +490,7 @@ function setupReplay() {
     const oldTime = currentTime.value
     let added = false
     let configured = false
+    const queueSuffix = () => importQueue.length ? ` · 排队 ${importQueue.length} 个批次` : ''
     const configureImported = () => {
       configurePlayback(replace ? bounds.value.start : oldTime)
       viewport.value = { ...bounds.value }
@@ -468,19 +499,24 @@ function setupReplay() {
     if (replace) reset()
     clock.pause()
     loading.value = true
+    progress.value = { stage: `导入 ${files[0]!.name}${queueSuffix()}`, fraction: 0 }
     // 解析后端按文件大小决定：设置「自动」时大文件走原生 Trace Processor（仅桌面版）；
     // 原生启动失败自动回落 WASM，不影响导入。小文件走 WASM 时不做任何宿主探测，保持原导入路径。
     try {
       for (const [index, file] of files.entries()) {
         let nativePort: number | undefined
         if (mayUseNativeEngine(file.size) && await isDesktopHost()) {
-          progress.value = { stage: `导入 ${index + 1}/${files.length} · ${file.name} · 启动原生引擎`, fraction: 0 }
+          progress.value = { stage: `导入 ${index + 1}/${files.length} · ${file.name} · 启动原生引擎${queueSuffix()}`, fraction: 0 }
           try { nativePort = await startNativeEngine() }
           catch (error) {
             if (generation === loadGeneration) notify(`原生 Trace Processor 启动失败，已回退浏览器 WASM 引擎：${error instanceof Error ? error.message : String(error)}`, 'error')
           }
         }
-        const source = await WorkerTraceSource.open(file, value => { if (generation === loadGeneration) progress.value = value }, controller.signal, sourceParserId.value, nativePort)
+        const source = await WorkerTraceSource.open(file, value => {
+          if (generation !== loadGeneration) return
+          const suffix = queueSuffix()
+          progress.value = suffix ? { ...value, stage: `${value.stage}${suffix}` } : value
+        }, controller.signal, sourceParserId.value, nativePort)
         if (generation !== loadGeneration) { source.close(); return }
         const existing = sources.value.find(existing => existing.source.metadata.fingerprint === source.metadata.fingerprint)
         if (existing) { source.close(); selectedSourceIds.value.add(existing.source.metadata.id); selectedDeviceIds.value = new Set(); notify(`文件已在当前会话中：${file.name}`); continue }
@@ -517,10 +553,14 @@ function setupReplay() {
     }
     finally {
       if (generation === loadGeneration) {
-        loading.value = false
         importAbort = null
-        progress.value = { stage: '', fraction: 1 }
-        void refreshActive(currentTime.value, true)
+        if (importQueue.length && !disposed) {
+          progress.value = { stage: `排队中 · 还有 ${importQueue.length} 个批次`, fraction: 0 }
+        } else {
+          loading.value = false
+          progress.value = { stage: '', fraction: 1 }
+          void refreshActive(currentTime.value, true)
+        }
       }
     }
   }
@@ -529,6 +569,7 @@ function setupReplay() {
     importAbort?.abort()
     for (const source of openingSources) source.close()
     openingSources.clear()
+    while (importQueue.length) importQueue.shift()!.resolve()
     loadGeneration++
     projectGeneration++
     pendingProject.value = null
@@ -656,6 +697,7 @@ function setupReplay() {
     const model = sources.value.find(source => source.source.metadata.id === id)
     model?.source.close()
     if (anchor.value?.sourceId === id) anchor.value = null
+    if (anchorBlock.value?.sourceId === id) anchorBlock.value = null
     sources.value = sources.value.filter(source => source.source.metadata.id !== id)
     selectedSourceIds.value.delete(id)
     trackCache.delete(id)
@@ -710,6 +752,18 @@ function setupReplay() {
   })
   // 活动事件始终与记录一致发布（wait/gap 显隐功能已移除）。
   function seek(time: bigint): void { stepVersion++; clock.seek(time) }
+  function jumpToBookmark(bookmark: Bookmark): void {
+    const target = clampTime(bookmark.time, bounds.value)
+    const visible = target >= viewport.value.start && target <= viewport.value.end
+    seek(target)
+    if (!visible) {
+      const span = duration(viewport.value)
+      setViewport({ start: target - span / 2n, end: target + span / 2n })
+    }
+    if (bookmark.sourceId && sources.value.some(source => source.source.metadata.id === bookmark.sourceId)) {
+      timelineFocus.value = { sourceId: bookmark.sourceId, ...(bookmark.trackId === undefined ? {} : { trackId: bookmark.trackId }), ...(bookmark.eventDepth === undefined ? {} : { eventDepth: bookmark.eventDepth }) }
+    }
+  }
   function configurePlayback(time: bigint): void {
     clock.configure(bounds.value)
     setSelection(selection.value)
@@ -855,7 +909,26 @@ function setupReplay() {
     looping.value = !looping.value
     clock.setLoop(looping.value ? selection.value : null)
   }
-  function addBookmark(): void { bookmarks.value = [...bookmarks.value, { id: crypto.randomUUID(), time: currentTime.value, label: `标记 ${bookmarks.value.length + 1}` }]; notify(`已标记 ${formatTime(currentTime.value)}`) }
+  function bookmarkFocus(): Pick<Bookmark, 'sourceId' | 'trackId' | 'eventDepth'> | undefined {
+    const event = selectedEvent.value
+    if (event) return { sourceId: event.sourceId, trackId: event.trackId, ...(event.depth > 0 ? { eventDepth: event.depth } : {}) }
+    return timelineFocus.value ?? undefined
+  }
+  function addBookmarkAt(time: bigint, label: string, focus = bookmarkFocus()): void {
+    const bookmark = { id: crypto.randomUUID(), time: clampTime(time, bounds.value), label, ...(focus ? { sourceId: focus.sourceId, ...(focus.trackId === undefined ? {} : { trackId: focus.trackId }), ...(focus.eventDepth === undefined ? {} : { eventDepth: focus.eventDepth }) } : {}) }
+    bookmarks.value = [...bookmarks.value, bookmark]
+  }
+  function addBookmark(): void {
+    addBookmarkAt(currentTime.value, `标记 ${bookmarks.value.length + 1}`)
+    notify(`已标记 ${formatTime(currentTime.value)}`)
+  }
+  function addBlockBookmarks(sourceId: string, start: bigint, end: bigint, name: string, trackId?: number, eventDepth?: number): void {
+    if (end <= start) return
+    const focus = { sourceId, ...(trackId === undefined ? {} : { trackId }), ...(eventDepth === undefined ? {} : { eventDepth }) }
+    addBookmarkAt(start, `${name} [begin]`, focus)
+    addBookmarkAt(end, `${name} [end]`, focus)
+    notify(`已为 ${name} 标记区块两侧书签`)
+  }
   function removeBookmark(id: string): void { bookmarks.value = bookmarks.value.filter(bookmark => bookmark.id !== id) }
   function clearBookmarks(): void { bookmarks.value = [] }
   function refreshAfterOffsetChange(resetViewport = false): void {
@@ -878,6 +951,10 @@ function setupReplay() {
     const model = sources.value.find(source => source.source.metadata.id === sourceId)
     if (!model) return
     if (anchor.value?.sourceId === sourceId) anchor.value = { sourceId, time: anchor.value.time + value - model.offset }
+    if (anchorBlock.value?.sourceId === sourceId) {
+      const delta = value - model.offset
+      anchorBlock.value = { sourceId, start: anchorBlock.value.start + delta, end: anchorBlock.value.end + delta }
+    }
     model.offset = value
     refreshAfterOffsetChange(true)
     notify('已更新相对时钟偏移；对齐依据仍需人工验证')
@@ -885,8 +962,17 @@ function setupReplay() {
   function setAnchor(sourceId: string, time: bigint): boolean {
     const model = sources.value.find(source => source.source.metadata.id === sourceId)
     if (!model) return false
+    anchorBlock.value = null
     anchor.value = { sourceId, time }
     notify(`已设为锚定点 · ${model.source.metadata.filename} · ${formatTime(time)}`)
+    return true
+  }
+  function setAnchorBlock(sourceId: string, start: bigint, end: bigint): boolean {
+    const model = sources.value.find(source => source.source.metadata.id === sourceId)
+    if (!model || end <= start) return false
+    anchor.value = null
+    anchorBlock.value = { sourceId, start, end }
+    notify(`已设为锚定区块 · ${model.source.metadata.filename} · ${formatTime(start)}`)
     return true
   }
   function alignToAnchor(sourceId: string, time: bigint): boolean {
@@ -904,12 +990,28 @@ function setupReplay() {
     notify(`已将 ${model.source.metadata.filename} 对齐到锚定点 · 偏移 ${sign}${formatTime(amount)}`)
     return true
   }
+  function alignToAnchorBlock(sourceId: string, start: bigint): boolean {
+    const target = anchorBlock.value
+    if (!target) { notify('请先在任意文件的区块上设置锚定区块', 'error'); return false }
+    const model = sources.value.find(source => source.source.metadata.id === sourceId)
+    if (!model) return false
+    if (sourceId === target.sourceId) { notify('当前文件是锚定区块所在文件，无需对齐'); return false }
+    const delta = target.start - start
+    model.offset += delta
+    refreshAfterOffsetChange()
+    const sign = delta > 0n ? '+' : delta < 0n ? '−' : ''
+    const amount = delta < 0n ? -delta : delta
+    notify(`已将 ${model.source.metadata.filename} 对齐到锚定区块 · 偏移 ${sign}${formatTime(amount)}`)
+    return true
+  }
   function resetAlignment(): void {
-    if (!anchor.value && !sources.value.some(source => source.offset !== 0n)) { notify('当前没有锚定点或时间线偏移'); return }
+    if (!anchor.value && !anchorBlock.value && !sources.value.some(source => source.offset !== 0n)) { notify('当前没有锚定点、锚定区块或时间线偏移'); return }
+    const hadAnchorBlock = !!anchorBlock.value
     anchor.value = null
+    anchorBlock.value = null
     for (const source of sources.value) source.offset = 0n
     refreshAfterOffsetChange()
-    notify('已删除锚定点并重置所有文件时间线')
+    notify(hadAnchorBlock ? '已删除锚定区块并重置所有文件时间线' : '已删除锚定点并重置所有文件时间线')
   }
 
   watch([searchText, displayedSources], ([value]) => {
@@ -939,7 +1041,12 @@ function setupReplay() {
 
   function snapshot(): ProjectSnapshot {
     const anchorModel = anchor.value ? sources.value.find(model => model.source.metadata.id === anchor.value!.sourceId) : undefined
-    return { version: 1, computeModel: { id: computeModelId.value, version: '1' }, sources: sources.value.map(model => ({ filename: model.source.metadata.filename, fingerprint: model.source.metadata.fingerprint, parser: { id: 'perfetto', version: '1' }, offset: model.offset.toString() })), visibleSources: selectedSources.value.map(source => source.source.metadata.fingerprint), time: currentTime.value.toString(), speed: speed.value, viewport: { start: viewport.value.start.toString(), end: viewport.value.end.toString() }, selection: selection.value ? { start: selection.value.start.toString(), end: selection.value.end.toString() } : null, loop: looping.value, bookmarks: bookmarks.value.map(bookmark => ({ ...bookmark, time: bookmark.time.toString() })), ...(anchor.value && anchorModel ? { anchor: { fingerprint: anchorModel.source.metadata.fingerprint, time: anchor.value.time.toString() } } : {}) }
+    const anchorBlockModel = anchorBlock.value ? sources.value.find(model => model.source.metadata.id === anchorBlock.value!.sourceId) : undefined
+    const bookmarksSnapshot = bookmarks.value.map(bookmark => {
+      const source = bookmark.sourceId ? sources.value.find(model => model.source.metadata.id === bookmark.sourceId) : undefined
+      return { id: bookmark.id, time: bookmark.time.toString(), label: bookmark.label, ...(source ? { source: { fingerprint: source.source.metadata.fingerprint, ...(bookmark.trackId === undefined ? {} : { trackId: bookmark.trackId }), ...(bookmark.eventDepth === undefined ? {} : { eventDepth: bookmark.eventDepth }) } } : {}) }
+    })
+    return { version: 1, computeModel: { id: computeModelId.value, version: '1' }, sources: sources.value.map(model => ({ filename: model.source.metadata.filename, fingerprint: model.source.metadata.fingerprint, parser: { id: 'perfetto', version: '1' }, offset: model.offset.toString() })), visibleSources: selectedSources.value.map(source => source.source.metadata.fingerprint), time: currentTime.value.toString(), speed: speed.value, viewport: { start: viewport.value.start.toString(), end: viewport.value.end.toString() }, selection: selection.value ? { start: selection.value.start.toString(), end: selection.value.end.toString() } : null, loop: looping.value, bookmarks: bookmarksSnapshot, ...(anchor.value && anchorModel ? { anchor: { fingerprint: anchorModel.source.metadata.fingerprint, time: anchor.value.time.toString() } } : {}), ...(anchorBlock.value && anchorBlockModel ? { anchorBlock: { fingerprint: anchorBlockModel.source.metadata.fingerprint, start: anchorBlock.value.start.toString(), end: anchorBlock.value.end.toString() } } : {}) }
   }
   async function saveProject(): Promise<void> {
     if (!sources.value.length) return
@@ -988,9 +1095,14 @@ function setupReplay() {
     setSelection(project.selection ? { start: BigInt(project.selection.start), end: BigInt(project.selection.end) } : null)
     looping.value = project.loop && !!selection.value
     clock.setLoop(looping.value ? selection.value : null)
-    bookmarks.value = project.bookmarks.map(bookmark => ({ ...bookmark, time: BigInt(bookmark.time) }))
+    bookmarks.value = project.bookmarks.map(bookmark => {
+      const source = bookmark.source ? sources.value.find(model => model.source.metadata.fingerprint === bookmark.source!.fingerprint) : undefined
+      return { id: bookmark.id, label: bookmark.label, time: BigInt(bookmark.time), ...(source ? { sourceId: source.source.metadata.id, ...(bookmark.source!.trackId === undefined ? {} : { trackId: bookmark.source!.trackId }), ...(bookmark.source!.eventDepth === undefined ? {} : { eventDepth: bookmark.source!.eventDepth }) } : {}) }
+    })
     const anchorModel = project.anchor ? sources.value.find(model => model.source.metadata.fingerprint === project.anchor!.fingerprint) : undefined
     anchor.value = project.anchor && anchorModel ? { sourceId: anchorModel.source.metadata.id, time: BigInt(project.anchor.time) } : null
+    const anchorBlockModel = project.anchorBlock ? sources.value.find(model => model.source.metadata.fingerprint === project.anchorBlock!.fingerprint) : undefined
+    anchorBlock.value = project.anchorBlock && anchorBlockModel ? { sourceId: anchorBlockModel.source.metadata.id, start: BigInt(project.anchorBlock.start), end: BigInt(project.anchorBlock.end) } : null
     seek(BigInt(project.time))
     void refreshOverview()
     void refreshActive(currentTime.value, true)
@@ -998,7 +1110,7 @@ function setupReplay() {
     notify('项目布局、书签、时钟偏移与播放位置已恢复')
   }
 
-  return { timelineCache, loadInitialOverview, releaseViewCache, sourceColor, sourceColorByFingerprint, deviceColor, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, rankFilterGroups, rankFilterLabel, rankFilterTitle, selectedDeviceIds, deviceFilterActive, selectRankFilter, clearRankFilter, selectDeviceFilter, toggleDeviceFilter, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, anchor, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, clearHistory, importFiles, cancelImport, removeSource, seek, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, removeBookmark, clearBookmarks, setOffset, setAnchor, alignToAnchor, resetAlignment, notify, saveProject, restoreProject }
+  return { timelineCache, loadInitialOverview, releaseViewCache, sourceColor, sourceColorByFingerprint, deviceColor, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, rankFilterGroups, rankFilterLabel, rankFilterTitle, selectedDeviceIds, deviceFilterActive, selectRankFilter, clearRankFilter, selectDeviceFilter, toggleDeviceFilter, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, anchor, anchorBlock, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, clearHistory, importFiles, cancelImport, removeSource, seek, jumpToBookmark, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, addBlockBookmarks, removeBookmark, clearBookmarks, setOffset, setAnchor, setAnchorBlock, alignToAnchor, alignToAnchorBlock, resetAlignment, notify, saveProject, restoreProject }
 }
 
 export function createReplayStore(id: string, pinia?: Pinia) { return defineStore(`replay:${id}`, setupReplay)(pinia) }

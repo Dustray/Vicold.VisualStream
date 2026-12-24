@@ -12,7 +12,7 @@ import SettingsPanel from './components/SettingsPanel.vue'
 import WindowControls from './components/WindowControls.vue'
 import SessionFiles from './components/SessionFiles.vue'
 import ResourceSidebar from './components/ResourceSidebar.vue'
-import type { ComputeModelId } from './core/types'
+import type { Bookmark as BookmarkEntry, ComputeModelId } from './core/types'
 import { enginePreference, isDesktopHost } from './core/engine-preference'
 import { duration, formatBytes, formatTime } from './core/time'
 import { operatorColor as eventColor } from './core/theme'
@@ -66,6 +66,12 @@ const engineLabel = computed(() => {
   return preference === 'native' ? '原生 Trace Processor' : preference === 'auto' ? 'Perfetto（自动）' : 'Perfetto WASM'
 })
 const sourceForEvent = (sourceId: string) => store.sources.find(source => source.source.metadata.id === sourceId)
+const bookmarkContext = (bookmark: BookmarkEntry): string => {
+  if (!bookmark.sourceId || bookmark.trackId === undefined) return ''
+  return store.trackLabel(bookmark.sourceId, bookmark.trackId)
+}
+const bookmarkEdge = (label: string): 'begin' | 'end' | undefined => label.match(/ \[(begin|end)\]$/)?.[1] as 'begin' | 'end' | undefined
+const bookmarkName = (label: string): string => label.replace(/ \[(begin|end)\]$/, '')
 const deviceLabel = (deviceId: string | undefined) => deviceId ? store.devices.find(device => device.id === deviceId)?.label : undefined
 const cuIndex = (cuId: string | undefined) => store.cus.find(cu => cu.id === cuId)?.index ?? '—'
 const totalBytes = computed(() => store.sources.reduce((total, source) => total + source.source.metadata.bytes, 0))
@@ -275,7 +281,7 @@ onBeforeUnmount(() => { keyboardNavigation.cancel(); document.removeEventListene
           </section>
           <section aria-label="书签" class="sidebar-panel" :class="{ 'is-collapsed': !bookmarksExpanded }">
             <div class="sidebar-section-heading bookmark-heading"><button class="sidebar-section-toggle" :aria-expanded="bookmarksExpanded" aria-controls="time-bookmarks" @click="bookmarksExpanded = !bookmarksExpanded"><span><ChevronDown v-if="bookmarksExpanded" :size="12" /><ChevronRight v-else :size="12" />书签</span></button><button class="icon-button" title="添加书签 · B" aria-label="添加书签" :disabled="!store.sources.length" @click="store.addBookmark()"><Plus :size="13" /></button><span class="count-badge">{{ store.bookmarks.length }}</span><button v-if="store.bookmarks.length" type="button" class="bookmark-clear-all" title="移除全部书签" @click="store.clearBookmarks()">移除全部</button></div>
-            <div v-show="bookmarksExpanded" id="time-bookmarks" class="sidebar-panel-body bookmark-list"><div v-for="bookmark in store.bookmarks" :key="bookmark.id"><button @click="store.seek(bookmark.time)"><Bookmark :size="12" /><span>{{ bookmark.label }}</span><small>{{ formatTime(bookmark.time, 2) }}</small></button><button class="bookmark-remove" aria-label="删除书签" @click="store.removeBookmark(bookmark.id)"><X :size="11" /></button></div><p v-if="!store.bookmarks.length">快捷键 <kbd>B</kbd> 添加标记</p></div>
+            <div v-show="bookmarksExpanded" id="time-bookmarks" class="sidebar-panel-body bookmark-list"><div v-for="bookmark in store.bookmarks" :key="bookmark.id"><button @click="store.jumpToBookmark(bookmark)"><span v-if="bookmark.sourceId" class="bookmark-source-dot" :style="{ background: store.sourceColor(bookmark.sourceId) }" aria-hidden="true" /><Bookmark :size="12" /><span class="bookmark-label" :title="bookmark.label"><template v-if="bookmarkEdge(bookmark.label)"><span class="bookmark-label-name">{{ bookmarkName(bookmark.label) }}</span><span class="bookmark-edge-tag">{{ bookmarkEdge(bookmark.label) }}</span></template><template v-else>{{ bookmark.label }}</template></span><span v-if="bookmarkContext(bookmark)" class="bookmark-context">{{ bookmarkContext(bookmark) }}</span><small>{{ formatTime(bookmark.time, 2) }}</small></button><button class="bookmark-remove" aria-label="删除书签" @click="store.removeBookmark(bookmark.id)"><X :size="11" /></button></div><p v-if="!store.bookmarks.length">快捷键 <kbd>B</kbd> 添加标记</p></div>
           </section>
         </div>
       </ResourceSidebar>

@@ -100,7 +100,7 @@ export interface ComputeModelPlugin {
   readonly id: ComputeModelId
   build(source: ParsedTraceSource): Promise<ReplayDataSource>
 }
-export interface Bookmark { id: string; time: bigint; label: string }
+export interface Bookmark { id: string; time: bigint; label: string; sourceId?: string; trackId?: number; eventDepth?: number }
 export interface ProjectSnapshot {
   version: 1
   computeModel: { id: ComputeModelId; version: '1' }
@@ -111,6 +111,7 @@ export interface ProjectSnapshot {
   viewport: { start: string; end: string }
   selection: { start: string; end: string } | null
   loop: boolean
-  bookmarks: { id: string; time: string; label: string }[]
+  bookmarks: { id: string; time: string; label: string; source?: { fingerprint: string; trackId?: number; eventDepth?: number } }[]
   anchor?: { fingerprint: string; time: string }
+  anchorBlock?: { fingerprint: string; start: string; end: string }
 }

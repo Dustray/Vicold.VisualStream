@@ -193,7 +193,7 @@ test('timeline context menu creates a selection matching the right-clicked opera
   await page.mouse.click(box.x + 170 + (box.width - 183) * 0.5, box.y + 31 + 2 * 29 + 14, { button: 'right' })
   const menu = page.getByRole('menu', { name: 'operator.json 时间轴菜单' })
   await expect(menu).toBeVisible()
-  await menu.getByRole('menuitem', { name: '以当前算子创建选区' }).click()
+  await menu.getByRole('menuitem', { name: '以当前区块创建选区' }).click()
   await expect(menu).toHaveCount(0)
   expect((await project(page)).selection).toEqual({ start: '0', end: '30000000' })
 })
