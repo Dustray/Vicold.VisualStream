@@ -929,6 +929,12 @@ function setupReplay() {
     addBookmarkAt(end, `${name} [end]`, focus)
     notify(`已为 ${name} 标记区块两侧书签`)
   }
+  function addRangeBookmarks(start: bigint, end: bigint, focus = bookmarkFocus()): void {
+    if (end <= start) return
+    addBookmarkAt(start, '选区 [begin]', focus)
+    addBookmarkAt(end, '选区 [end]', focus)
+    notify('已为当前选区标记两侧书签')
+  }
   function removeBookmark(id: string): void { bookmarks.value = bookmarks.value.filter(bookmark => bookmark.id !== id) }
   function clearBookmarks(): void { bookmarks.value = [] }
   function refreshAfterOffsetChange(resetViewport = false): void {
@@ -1110,7 +1116,7 @@ function setupReplay() {
     notify('项目布局、书签、时钟偏移与播放位置已恢复')
   }
 
-  return { timelineCache, loadInitialOverview, releaseViewCache, sourceColor, sourceColorByFingerprint, deviceColor, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, rankFilterGroups, rankFilterLabel, rankFilterTitle, selectedDeviceIds, deviceFilterActive, selectRankFilter, clearRankFilter, selectDeviceFilter, toggleDeviceFilter, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, anchor, anchorBlock, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, clearHistory, importFiles, cancelImport, removeSource, seek, jumpToBookmark, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, addBlockBookmarks, removeBookmark, clearBookmarks, setOffset, setAnchor, setAnchorBlock, alignToAnchor, alignToAnchorBlock, resetAlignment, notify, saveProject, restoreProject }
+  return { timelineCache, loadInitialOverview, releaseViewCache, sourceColor, sourceColorByFingerprint, deviceColor, supportsCu, computeModelLabel, totalTracks, activeTrackCount, trackLabel, setComputeModel, toggleTrack, setTracksExpanded, focusEventTrack, ui, sources, timelineFocus, focusSource, computeModelId, sourceParserId, timelineRankFilter, timelineRankOptions, rankFilterGroups, rankFilterLabel, rankFilterTitle, selectedDeviceIds, deviceFilterActive, selectRankFilter, clearRankFilter, selectDeviceFilter, toggleDeviceFilter, compactDevices, toggleDeviceCompact, setAllDevicesCompact, historyFiles, historyLoading, selectedSourceIds, selectedSources, displayedSources, loading, progress, currentTime, playing, buffering, speed, viewport, zooming, panningViewport, bounds, selection, looping, following, spaceHeld, spaceUsed, selectedEvent, selectedCuId, eventArgs, activeEvents, activeByCu, overview, overviewMetric, overviewActivity, overviewActivityLoading, overviewActivityError, bookmarks, anchor, anchorBlock, expandedGroups, searchText, searchResults, searching, selectionStats, statisticsLoading, toast, activeView, pendingProject, devices, displayedDevices, cus, totalEvents, diagnostics, rows, clock, initialize, toggleSource, selectAllSources, openHistory, removeHistory, clearHistory, importFiles, cancelImport, removeSource, seek, jumpToBookmark, stepSpeed, setViewport, zoomDestination, stopZoom, stopPan, setZoomPointer, fit, pan, zoom, zoomToRange, zoomSelection, selectEvent, selectCu, toggleGroup, step, setSelection, playSelection, toggleLoop, addBookmark, addBlockBookmarks, addRangeBookmarks, removeBookmark, clearBookmarks, setOffset, setAnchor, setAnchorBlock, alignToAnchor, alignToAnchorBlock, resetAlignment, notify, saveProject, restoreProject }
 }
 
 export function createReplayStore(id: string, pinia?: Pinia) { return defineStore(`replay:${id}`, setupReplay)(pinia) }

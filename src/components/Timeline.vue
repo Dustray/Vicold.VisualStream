@@ -33,6 +33,7 @@ const scrollTop = ref(store.ui.timelineScrollTop)
 const tooltip = ref<{ position: { left: string; top?: string; bottom?: string }; label: string; description: string; note?: string } | null>(null)
 const overviewHover = ref<{ left: number; index: number } | null>(null)
 const contextMenu = ref<{ x: number; y: number; time: bigint; sourceId: string; target: { name?: string; start?: bigint; end?: bigint; trackId?: number; eventDepth?: number; row?: TimelineRow; bin?: ReplayDensity } | null } | null>(null)
+const highlightedRanges = ref<TimeRange[]>([])
 const menuElement = ref<HTMLDivElement | null>(null)
 const rankMenuOpen = ref(false)
 const rankFilterTrigger = ref<HTMLButtonElement | null>(null)
@@ -56,6 +57,7 @@ const contextMenuState = computed(() => {
   const primary = !anchor && !anchorBlock
   const blockTarget = menu.target?.start !== undefined && menu.target.end !== undefined && menu.target.end > menu.target.start
   const sameAnchorSource = anchor ? menu.sourceId === anchor.sourceId : anchorBlock ? menu.sourceId === anchorBlock.sourceId : false
+  const rangeTarget = !!store.selection && menu.time >= store.selection.start && menu.time < store.selection.end
   return {
     filename: source?.source.metadata.filename ?? '来源',
     color: store.sourceColor(menu.sourceId),
@@ -65,6 +67,8 @@ const contextMenuState = computed(() => {
     canReset: !!anchor || !!anchorBlock || store.sources.some(item => item.offset !== 0n),
     canSelect: !!menu.target,
     canBookmarkBlock: blockTarget,
+    canRange: rangeTarget,
+    canRestoreHighlights: highlightedRanges.value.length > 0,
     blockTarget,
     canSetBlock: blockTarget && ((!anchor && !anchorBlock) || sameAnchorSource),
     canAlignBlockToPoint: blockTarget && !!anchor && !sameAnchorSource,
@@ -77,8 +81,8 @@ const contextMenuStyle = computed(() => {
   if (!menu) return {}
   const viewportWidth = viewportElement.value?.clientWidth ?? width
   const viewportHeight = viewportElement.value?.clientHeight ?? height
-  const menuWidth = 248
-  const menuHeight = 330
+  const menuWidth = menuElement.value?.offsetWidth ?? 248
+  const menuHeight = menuElement.value?.offsetHeight ?? 300
   const left = Math.max(8, Math.min(viewportWidth - menuWidth - 8, menu.x))
   const top = menu.y + menuHeight > viewportHeight - 8 ? Math.max(8, menu.y - menuHeight) : menu.y
   return { left: `${left}px`, top: `${top}px` }
@@ -180,6 +184,27 @@ function createBookmarksFromMenu(): void {
   const target = menu?.target
   if (!menu || !target || target.start === undefined || target.end === undefined || target.end <= target.start) return
   store.addBlockBookmarks(menu.sourceId, target.start, target.end, target.name ?? '区块', target.trackId ?? target.row?.trackIds[0], target.eventDepth ?? target.row?.eventDepth)
+  contextMenu.value = null
+}
+function createRangeBookmarksFromMenu(): void {
+  const range = store.selection
+  if (!range) return
+  const target = contextMenu.value?.target
+  const menu = contextMenu.value
+  if (!menu) return
+  store.addRangeBookmarks(range.start, range.end, { sourceId: menu.sourceId, ...(target?.trackId === undefined && target?.row?.trackIds[0] === undefined ? {} : { trackId: target.trackId ?? target.row?.trackIds[0] }), ...(target?.eventDepth === undefined && target?.row?.eventDepth === undefined ? {} : { eventDepth: target.eventDepth ?? target.row?.eventDepth }) })
+  contextMenu.value = null
+}
+function highlightRangeFromMenu(): void {
+  const range = store.selection
+  if (!range) return
+  if (!highlightedRanges.value.some(item => item.start === range.start && item.end === range.end)) highlightedRanges.value = [...highlightedRanges.value, { ...range }]
+  scheduleBackground()
+  contextMenu.value = null
+}
+function restoreAllHighlights(): void {
+  highlightedRanges.value = []
+  scheduleBackground()
   contextMenu.value = null
 }
 async function copyOperatorNameFromMenu(): Promise<void> {
@@ -439,6 +464,14 @@ function draw(): void {
   const selectedOpacity = operatorOpacity(true)
   const ink = themeColor('operator-ink', '#111824')
   const highlight = themeColor('accent', '#eff5ff')
+  const fadedPaint = `${themeColor('canvas-muted', '#8290a6')}66`
+  const paintForSpan = (span: { item: ReplayEvent | ReplayDensity; paint: string }): string => {
+    const ranges = highlightedRanges.value
+    if (!ranges.length) return span.paint
+    if ('count' in span.item && !span.item.event) return fadedPaint
+    const block = 'count' in span.item ? span.item.event! : span.item
+    return ranges.some(range => block.start >= range.start && block.end <= range.end) ? span.paint : fadedPaint
+  }
   for (const [offset, row] of visible.entries()) {
     const index = firstRow + offset
     const rowHeight = layout.value.height(index)
@@ -490,7 +523,8 @@ function draw(): void {
           continue
         }
         if ('count' in span.item) {
-          canvas.fillStyle = selected ? `${span.paint.slice(0, 7)}${selectedOpacity}` : span.paint
+          const paint = paintForSpan(span)
+          canvas.fillStyle = selected ? `${paint.slice(0, 7)}${selectedOpacity}` : paint
           const barWidth = Math.min(right - left, Math.max(2, right - left - 0.5))
           canvas.fillRect(left, top + inset, barWidth, rowHeight - inset * 2)
           if (span.label) drawLabel(canvas, span.label, left, right - 0.5, centerY, ink)
@@ -498,7 +532,8 @@ function draw(): void {
         } else {
           const event = span.item
           const chosen = event.id === selectedEvent?.id && event.sourceId === selectedEvent.sourceId
-          canvas.fillStyle = chosen ? `${span.paint.slice(0, 7)}${selectedOpacity}` : span.paint
+          const paint = paintForSpan(span)
+          canvas.fillStyle = chosen ? `${paint.slice(0, 7)}${selectedOpacity}` : paint
           const barWidth = Math.max(1, right - left - 1)
           if (!chosen && (compact || barWidth === 1)) canvas.fillRect(left, top + inset, barWidth, rowHeight - inset * 2)
           else { canvas.beginPath(); canvas.roundRect(left, top + inset, barWidth, rowHeight - inset * 2, compact ? 0 : 2); canvas.fill() }
@@ -861,6 +896,7 @@ watch(() => store.viewport, (viewport, previous) => {
 watch(() => [store.rows, store.loading], () => { closeContextMenu(); invalidate() })
 watch(() => store.displayedSources, () => { stopMotion(); queryVersion++; geometryCache.clear(); closeContextMenu(); invalidate() })
 watch(() => [store.currentTime, store.selection, store.bookmarks, store.anchor, store.anchorBlock], scheduleOverlay, { deep: false })
+watch(highlightedRanges, scheduleBackground, { deep: false })
 watch(() => [store.selectedEvent, store.selectedCuId], scheduleBackground)
 watch(() => store.timelineFocus, target => {
   if (!target || !scroller.value) return
@@ -962,18 +998,25 @@ onBeforeUnmount(() => {
       <div ref="scroller" class="timeline-vertical-scroller" @scroll="scroll" @wheel.prevent="wheel" @pointerdown="stopMotion"><div :style="{ height: `${layout.totalHeight}px` }" /></div>
       <div v-if="contextMenu && contextMenuState" ref="menuElement" class="timeline-context-menu" role="menu" :aria-label="`${contextMenuState.filename} 时间轴菜单`" :style="contextMenuStyle" @contextmenu.prevent @pointerdown.stop>
         <div class="timeline-context-menu-caption"><strong :title="contextMenuState.filename" :style="{ borderLeftColor: contextMenuState.color }">{{ contextMenuState.filename }}</strong><span>{{ formatTime(contextMenu.time, 2) }}</span></div>
+        <template v-if="contextMenuState.canRange">
+          <div class="timeline-context-menu-section"><span>选区</span></div>
+          <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item" @click="createRangeBookmarksFromMenu"><Bookmark :size="14" /><span>在当前选区两侧标记书签</span></button>
+          <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item" @click="highlightRangeFromMenu"><Focus :size="14" /><span>高亮选区内区块</span></button>
+        </template>
+        <div v-if="contextMenuState.canSelect" class="timeline-context-menu-section"><span>区块</span></div>
         <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item" @click="createSelectionFromMenu"><Focus :size="14" /><span>以当前区块创建选区</span></button>
         <button v-if="contextMenuState.canBookmarkBlock" type="button" role="menuitem" class="timeline-context-menu-item" @click="createBookmarksFromMenu"><Bookmark :size="14" /><span>在当前区块两侧标记书签</span></button>
         <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item" @click="copyOperatorNameFromMenu"><Copy :size="14" /><span>复制名称</span></button>
-        <div class="timeline-context-menu-section"><span>区块对齐</span></div>
+        <div class="timeline-context-menu-section"><span>对齐</span></div>
         <button v-if="contextMenuState.canSetPoint" type="button" role="menuitem" class="timeline-context-menu-item" @click="setAnchorFromMenu"><Anchor :size="14" /><span>设为锚定点</span></button>
         <button v-if="contextMenuState.canAlign" type="button" role="menuitem" class="timeline-context-menu-item" title="把当前时间点对齐到锚定点" @click="alignFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>对齐锚定点</span><kbd v-if="store.anchor">{{ formatTime(store.anchor.time, 2) }}</kbd></button>
         <button v-if="contextMenuState.canAlignBlockToPoint" type="button" role="menuitem" class="timeline-context-menu-item" title="把当前区块的开始位置对齐到锚定点" @click="alignBlockToAnchorPointFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>当前区块对齐到锚定点</span><kbd v-if="store.anchor">{{ formatTime(store.anchor.time, 2) }}</kbd></button>
         <button v-if="contextMenuState.canAlignPointToBlock" type="button" role="menuitem" class="timeline-context-menu-item" title="把当前时间点对齐到锚定区块的开始位置" @click="alignPointToAnchorBlockFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>对齐到锚定区块</span><kbd v-if="store.anchorBlock">{{ formatTime(store.anchorBlock.start, 2) }}</kbd></button>
         <button v-if="contextMenuState.canSetBlock" type="button" role="menuitem" class="timeline-context-menu-item" @click="setAnchorBlockFromMenu"><Anchor :size="14" /><span>设为锚定区块</span></button>
         <button v-if="contextMenuState.canAlignBlock" type="button" role="menuitem" class="timeline-context-menu-item" title="把当前区块的开始位置对齐到锚定区块" @click="alignToAnchorBlockFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>当前区块对齐到锚定区块</span><kbd v-if="store.anchorBlock">{{ formatTime(store.anchorBlock.start, 2) }}</kbd></button>
-        <div class="timeline-context-menu-divider" />
         <button type="button" role="menuitem" class="timeline-context-menu-item danger" :disabled="!contextMenuState.canReset" @click="resetAnchorFromMenu"><RotateCcw :size="14" /><span>{{ store.anchorBlock ? '删除锚定区块并重置所有文件时间线' : '删除锚定点并重置所有文件时间线' }}</span></button>
+        <div v-if="contextMenuState.canRestoreHighlights" class="timeline-context-menu-divider" />
+        <button v-if="contextMenuState.canRestoreHighlights" type="button" role="menuitem" class="timeline-context-menu-item" @click="restoreAllHighlights"><RotateCcw :size="14" /><span>恢复所有区块高亮</span></button>
       </div>
       <div v-if="querying" class="timeline-query-loading"><LoaderCircle :size="12" class="spin" />更新窗口</div>
       <div v-if="tooltip && !gesture" class="canvas-tooltip timeline-tooltip" :style="tooltip.position">
