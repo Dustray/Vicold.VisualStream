@@ -17,9 +17,13 @@ watch(() => store.selectedEvent, value => { if (value) tab.value = 'details' })
 function locate(): void {
   const event = store.selectedEvent
   if (!event) return
-  store.seek(event.start)
-  if (!store.supportsCu) store.focusEventTrack(event)
-  store.zoomToRange(event)
+  store.locateEvent(event)
+}
+function locateSearchResult(event: NonNullable<typeof store.searchResults[number]>): void {
+  store.locateEvent(event)
+}
+function showSearchResultDetails(event: NonNullable<typeof store.searchResults[number]>): void {
+  void store.selectEvent(event)
 }
 </script>
 
@@ -42,7 +46,7 @@ function locate(): void {
           <div class="time-hero">{{ formatTime(store.currentTime) }}</div>
           <div class="summary-grid"><div><strong>{{ store.supportsCu ? store.activeByCu.size : store.activeTrackCount }}</strong><span>{{ store.supportsCu ? '有记录任务的 CU' : '有事件的轨道' }}</span></div><div><strong>{{ store.activeEvents.length }}</strong><span>活动任务</span></div></div>
           <div class="section-label"><Layers3 :size="13" />{{ cu ? '此 CU 的当前任务' : '当前活动任务' }}</div>
-          <div class="live-task-list"><button v-for="event in (cu ? store.activeByCu.get(cu.id) ?? [] : store.activeEvents).slice(0, 7)" :key="`${event.sourceId}-${event.id}`" :style="{ borderLeftColor: store.sourceColor(event.sourceId) }" @click="store.selectEvent(event)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span>{{ event.name }}</span><ChevronRight :size="12" /></button><p v-if="!(cu ? store.activeByCu.get(cu.id)?.length : store.activeEvents.length)" class="muted-description">当前位置没有记录任务。</p></div>
+          <div class="live-task-list"><button v-for="event in (cu ? store.activeByCu.get(cu.id) ?? [] : store.activeEvents).slice(0, 7)" :key="`${event.sourceId}-${event.id}`" :style="{ borderLeftColor: store.sourceColor(event.sourceId) }" @click="store.locateEvent(event, true)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span>{{ event.name }}</span><ChevronRight :size="12" /></button><p v-if="!(cu ? store.activeByCu.get(cu.id)?.length : store.activeEvents.length)" class="muted-description">当前位置没有记录任务。</p></div>
           <div class="section-label">采集能力</div><dl class="detail-list"><div><dt>{{ store.supportsCu ? '资源层级' : '轨道层级' }}</dt><dd>{{ store.supportsCu ? 'CU → Group' : '文件 → 原始轨道' }}</dd></div><div><dt>任务区间</dt><dd class="text-green">已记录</dd></div><template v-if="store.supportsCu"><div><dt>硬件利用率</dt><dd>未采集</dd></div><div><dt>算子映射</dt><dd>未提供</dd></div></template></dl>
         </template>
       </template>
@@ -53,7 +57,7 @@ function locate(): void {
       </template>
       <template v-else>
         <div class="eyebrow">事件搜索</div><p v-if="store.searching || store.searchText.trim()" class="muted-description">{{ store.searching ? '正在查询原始记录…' : `找到 ${store.searchResults.length} 条记录，最多展示 100 条。` }}</p>
-        <button v-for="event in store.searchResults" :key="`${event.sourceId}-${event.id}`" class="search-result" :style="{ borderLeftColor: store.sourceColor(event.sourceId) }" @click="store.selectEvent(event); store.seek(event.start)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span class="search-result-content"><strong>{{ event.name }}</strong><small>{{ formatTime(event.start) }} · {{ formatTime(event.end - event.start) }}</small></span><ArrowUpRight :size="13" /></button>
+        <div v-for="event in store.searchResults" :key="`${event.sourceId}-${event.id}`" class="search-result" :style="{ borderLeftColor: store.sourceColor(event.sourceId) }"><button type="button" class="search-result-main" title="定位到事件" @click="locateSearchResult(event)"><span class="event-dot" :style="{ background: eventColor(event.name) }" /><span class="search-result-content"><strong>{{ event.name }}</strong><small>{{ formatTime(event.start) }} · {{ formatTime(event.end - event.start) }}</small></span></button><button type="button" class="search-result-details" @click="showSearchResultDetails(event)">详情</button></div>
       </template>
     </div>
   </aside>

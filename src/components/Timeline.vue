@@ -202,6 +202,17 @@ function highlightRangeFromMenu(): void {
   scheduleBackground()
   contextMenu.value = null
 }
+function zoomToSelectionFromMenu(): void {
+  if (!store.selection) return
+  store.zoomToRange(store.selection)
+  contextMenu.value = null
+}
+function zoomToBlockFromMenu(): void {
+  const target = contextMenu.value?.target
+  if (!target || target.start === undefined || target.end === undefined || target.end <= target.start) return
+  store.zoomToRange({ start: target.start, end: target.end })
+  contextMenu.value = null
+}
 function restoreAllHighlights(): void {
   highlightedRanges.value = []
   scheduleBackground()
@@ -804,8 +815,8 @@ function pointerUp(event: PointerEvent): void {
   panning.value = false
   if (overlay.value?.hasPointerCapture(event.pointerId)) overlay.value.releasePointerCapture(event.pointerId)
   if (event.type !== 'pointercancel' && previous.kind === 'select' && !previous.moved) {
-    if (previous.event) void store.selectEvent(previous.event)
-    store.seek(previous.origin)
+    if (previous.event) void store.selectEvent(previous.event, false)
+    else store.seek(previous.origin)
   }
   if (event.type !== 'pointercancel' && previous.kind === 'pan' && !previous.moved && event.button === 2) openContextMenu(previous.x, previous.y)
   if (previous.kind === 'scrub' && previous.resume) store.clock.play()
@@ -898,14 +909,15 @@ watch(() => store.displayedSources, () => { stopMotion(); queryVersion++; geomet
 watch(() => [store.currentTime, store.selection, store.bookmarks, store.anchor, store.anchorBlock], scheduleOverlay, { deep: false })
 watch(highlightedRanges, scheduleBackground, { deep: false })
 watch(() => [store.selectedEvent, store.selectedCuId], scheduleBackground)
-watch(() => store.timelineFocus, target => {
+watch([() => store.timelineFocus, () => store.rows], ([target]) => {
   if (!target || !scroller.value) return
   const index = store.rows.findIndex(row => row.sourceId === target.sourceId && (target.trackId === undefined ? row.kind === 'device' || row.kind === 'source' : row.trackIds.includes(target.trackId) && (target.eventDepth === undefined || row.eventDepth === target.eventDepth)))
   if (index < 0) return
   const top = layout.value.top(index)
-  if (target.trackId !== undefined && top >= scrollTop.value && top + layout.value.height(index) <= scrollTop.value + height - ruler) return
   verticalMotion.cancel()
-  scroller.value.scrollTop = top
+  const visibleHeight = Math.max(0, height - ruler)
+  const rowHeight = layout.value.height(index)
+  scroller.value.scrollTop = Math.max(0, top - Math.max(0, (visibleHeight - rowHeight) / 2))
   scroll()
 }, { flush: 'post' })
 watch(() => store.computeModelId, () => { verticalMotion.cancel(); if (scroller.value) scroller.value.scrollTop = 0; scroll() }, { flush: 'post' })
@@ -915,6 +927,7 @@ watch(() => store.selectedCuId, id => {
   if (!id || !scroller.value) return
   verticalMotion.cancel()
   const index = store.rows.findIndex(row => row.cuId === id)
+  if (index < 0) return
   const top = layout.value.top(index)
   if (top < scrollTop.value || top > scrollTop.value + height - ruler - layout.value.height(index)) scroller.value.scrollTop = top
 })
@@ -1000,21 +1013,23 @@ onBeforeUnmount(() => {
         <div class="timeline-context-menu-caption"><strong :title="contextMenuState.filename" :style="{ borderLeftColor: contextMenuState.color }">{{ contextMenuState.filename }}</strong><span>{{ formatTime(contextMenu.time, 2) }}</span></div>
         <template v-if="contextMenuState.canRange">
           <div class="timeline-context-menu-section"><span>选区</span></div>
-          <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item" @click="createRangeBookmarksFromMenu"><Bookmark :size="14" /><span>在当前选区两侧标记书签</span></button>
-          <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item" @click="highlightRangeFromMenu"><Focus :size="14" /><span>高亮选区内区块</span></button>
+          <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item range-action" @click="createRangeBookmarksFromMenu"><Bookmark :size="14" /><span>在当前选区两侧标记书签</span></button>
+          <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item range-action" @click="highlightRangeFromMenu"><Focus :size="14" /><span>高亮选区内区块</span></button>
+          <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item range-action" @click="zoomToSelectionFromMenu"><Expand :size="14" /><span>缩放到选区</span></button>
         </template>
         <div v-if="contextMenuState.canSelect" class="timeline-context-menu-section"><span>区块</span></div>
-        <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item" @click="createSelectionFromMenu"><Focus :size="14" /><span>以当前区块创建选区</span></button>
-        <button v-if="contextMenuState.canBookmarkBlock" type="button" role="menuitem" class="timeline-context-menu-item" @click="createBookmarksFromMenu"><Bookmark :size="14" /><span>在当前区块两侧标记书签</span></button>
-        <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item" @click="copyOperatorNameFromMenu"><Copy :size="14" /><span>复制名称</span></button>
+        <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item block-action" @click="createSelectionFromMenu"><Focus :size="14" /><span>以当前区块创建选区</span></button>
+        <button v-if="contextMenuState.canBookmarkBlock" type="button" role="menuitem" class="timeline-context-menu-item block-action" @click="createBookmarksFromMenu"><Bookmark :size="14" /><span>在当前区块两侧标记书签</span></button>
+        <button v-if="contextMenuState.canBookmarkBlock" type="button" role="menuitem" class="timeline-context-menu-item block-action" @click="zoomToBlockFromMenu"><Expand :size="14" /><span>缩放到区块</span></button>
+        <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item block-action" @click="copyOperatorNameFromMenu"><Copy :size="14" /><span>复制名称</span></button>
         <div class="timeline-context-menu-section"><span>对齐</span></div>
-        <button v-if="contextMenuState.canSetPoint" type="button" role="menuitem" class="timeline-context-menu-item" @click="setAnchorFromMenu"><Anchor :size="14" /><span>设为锚定点</span></button>
-        <button v-if="contextMenuState.canAlign" type="button" role="menuitem" class="timeline-context-menu-item" title="把当前时间点对齐到锚定点" @click="alignFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>对齐锚定点</span><kbd v-if="store.anchor">{{ formatTime(store.anchor.time, 2) }}</kbd></button>
-        <button v-if="contextMenuState.canAlignBlockToPoint" type="button" role="menuitem" class="timeline-context-menu-item" title="把当前区块的开始位置对齐到锚定点" @click="alignBlockToAnchorPointFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>当前区块对齐到锚定点</span><kbd v-if="store.anchor">{{ formatTime(store.anchor.time, 2) }}</kbd></button>
-        <button v-if="contextMenuState.canAlignPointToBlock" type="button" role="menuitem" class="timeline-context-menu-item" title="把当前时间点对齐到锚定区块的开始位置" @click="alignPointToAnchorBlockFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>对齐到锚定区块</span><kbd v-if="store.anchorBlock">{{ formatTime(store.anchorBlock.start, 2) }}</kbd></button>
-        <button v-if="contextMenuState.canSetBlock" type="button" role="menuitem" class="timeline-context-menu-item" @click="setAnchorBlockFromMenu"><Anchor :size="14" /><span>设为锚定区块</span></button>
-        <button v-if="contextMenuState.canAlignBlock" type="button" role="menuitem" class="timeline-context-menu-item" title="把当前区块的开始位置对齐到锚定区块" @click="alignToAnchorBlockFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>当前区块对齐到锚定区块</span><kbd v-if="store.anchorBlock">{{ formatTime(store.anchorBlock.start, 2) }}</kbd></button>
-        <button type="button" role="menuitem" class="timeline-context-menu-item danger" :disabled="!contextMenuState.canReset" @click="resetAnchorFromMenu"><RotateCcw :size="14" /><span>{{ store.anchorBlock ? '删除锚定区块并重置所有文件时间线' : '删除锚定点并重置所有文件时间线' }}</span></button>
+        <button v-if="contextMenuState.canSetPoint" type="button" role="menuitem" class="timeline-context-menu-item align-action" @click="setAnchorFromMenu"><Anchor :size="14" /><span>设为锚定点</span></button>
+        <button v-if="contextMenuState.canAlign" type="button" role="menuitem" class="timeline-context-menu-item align-action" title="把当前时间点对齐到锚定点" @click="alignFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>对齐锚定点</span><kbd v-if="store.anchor">{{ formatTime(store.anchor.time, 2) }}</kbd></button>
+        <button v-if="contextMenuState.canAlignBlockToPoint" type="button" role="menuitem" class="timeline-context-menu-item align-action" title="把当前区块的开始位置对齐到锚定点" @click="alignBlockToAnchorPointFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>当前区块对齐到锚定点</span><kbd v-if="store.anchor">{{ formatTime(store.anchor.time, 2) }}</kbd></button>
+        <button v-if="contextMenuState.canAlignPointToBlock" type="button" role="menuitem" class="timeline-context-menu-item align-action" title="把当前时间点对齐到锚定区块的开始位置" @click="alignPointToAnchorBlockFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>对齐到锚定区块</span><kbd v-if="store.anchorBlock">{{ formatTime(store.anchorBlock.start, 2) }}</kbd></button>
+        <button v-if="contextMenuState.canSetBlock" type="button" role="menuitem" class="timeline-context-menu-item align-action" @click="setAnchorBlockFromMenu"><Anchor :size="14" /><span>设为锚定区块</span></button>
+        <button v-if="contextMenuState.canAlignBlock" type="button" role="menuitem" class="timeline-context-menu-item align-action" title="把当前区块的开始位置对齐到锚定区块" @click="alignToAnchorBlockFromMenu"><AlignHorizontalDistributeCenter :size="14" /><span>当前区块对齐到锚定区块</span><kbd v-if="store.anchorBlock">{{ formatTime(store.anchorBlock.start, 2) }}</kbd></button>
+        <button type="button" role="menuitem" class="timeline-context-menu-item align-action" :disabled="!contextMenuState.canReset" @click="resetAnchorFromMenu"><RotateCcw :size="14" /><span>{{ store.anchorBlock ? '删除锚定区块并重置所有文件时间线' : '删除锚定点并重置所有文件时间线' }}</span></button>
         <div v-if="contextMenuState.canRestoreHighlights" class="timeline-context-menu-divider" />
         <button v-if="contextMenuState.canRestoreHighlights" type="button" role="menuitem" class="timeline-context-menu-item" @click="restoreAllHighlights"><RotateCcw :size="14" /><span>恢复所有区块高亮</span></button>
       </div>

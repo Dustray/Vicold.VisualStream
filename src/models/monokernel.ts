@@ -91,7 +91,7 @@ export class MonokernelModel implements ComputeModelPlugin {
         .flatMap(([pid]) => (stageTracksByProcess.get(pid) ?? []).sort((left, right) =>
           (left.threadId ?? Number.MAX_SAFE_INTEGER) - (right.threadId ?? Number.MAX_SAFE_INTEGER) || left.id - right.id))
       if (stageTracks.length) {
-        device.stageTracks = stageTracks.map(track => ({ id: track.id, name: track.name }))
+        device.stageTracks = stageTracks.map(({ id, name, maxDepth }) => ({ id, name, maxDepth }))
         for (const track of stageTracks) stageTrackMap.set(track.id, device.id)
       }
       const lanes = [...process.lanes.entries()].sort((left, right) => {

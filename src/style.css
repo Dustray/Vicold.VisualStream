@@ -196,7 +196,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--vs-text-secondary, #8c
 .inspector-playback { min-width: 0; margin: 16px 0 0; padding: 10px; border: 1px solid var(--vs-border, #2b405f); border-radius: 5px; }
 .inspector-playback legend { padding: 0 5px; color: var(--vs-text-secondary, #8299ba); font-size: 12px; }
 .inspector-playback .inspector-actions { margin-top: 0; }
-.search-result { display: flex; align-items: flex-start; gap: 6px; width: 100%; text-align: left; margin-top: 8px; padding: 10px; background: var(--vs-surface-raised, #152134); border: 1px solid var(--vs-border, #273b58); border-left-width: 3px; border-radius: 4px; } .search-result > .event-dot { flex-shrink: 0; margin-top: 4px; } .search-result-content { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 5px; color: var(--vs-text-primary, #bdd0ee); font-size: 12px; } .search-result-content strong { font-weight: 550; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; } .search-result small { display: block; color: var(--vs-text-secondary, #7590b6); font-size: 11px; } .search-result > svg { flex-shrink: 0; margin-top: 2px; color: var(--vs-text-secondary, #7590b6); } .tiny-count { font-size: 10px; background: var(--vs-surface-hover, #273b5c); border-radius: 3px; padding: 1px 3px; color: var(--vs-accent, #9fbfee); }
+.search-result { display: flex; align-items: stretch; gap: 6px; width: 100%; text-align: left; margin-top: 8px; padding: 7px 8px; background: var(--vs-surface-raised, #152134); border: 1px solid var(--vs-border, #273b58); border-left-width: 3px; border-radius: 4px; } .search-result-main { display: flex; align-items: flex-start; gap: 6px; flex: 1; min-width: 0; padding: 3px 0; text-align: left; color: inherit; } .search-result-main > .event-dot { flex-shrink: 0; margin-top: 4px; } .search-result-content { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 5px; color: var(--vs-text-primary, #bdd0ee); font-size: 12px; } .search-result-content strong { font-weight: 550; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; } .search-result small { display: block; color: var(--vs-text-secondary, #7590b6); font-size: 11px; } .search-result-main > svg { flex-shrink: 0; margin-top: 2px; color: var(--vs-text-secondary, #7590b6); } .search-result-details { flex-shrink: 0; align-self: center; padding: 3px 6px; border: 1px solid var(--vs-border, #2b405f); border-radius: 4px; color: var(--vs-text-secondary, #9ab0d0); font-size: 10px; } .search-result-details:hover { color: var(--vs-text-primary, #e0e9f8); border-color: var(--vs-accent, #9abaff); background: var(--vs-surface-hover, #2a3b53); } .tiny-count { font-size: 10px; background: var(--vs-surface-hover, #273b5c); border-radius: 3px; padding: 1px 3px; color: var(--vs-accent, #9fbfee); }
 
 
 /* 时间轴右键菜单与多文件对齐锚点 */
@@ -207,8 +207,10 @@ kbd { font-family: inherit; font-size: 11px; color: var(--vs-text-secondary, #8c
 .timeline-context-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 4px; color: var(--vs-text-secondary, #d0dbea); font-size: 12px; line-height: 1.2; text-align: left; }
 .timeline-context-menu-item:hover:not(:disabled) { background: var(--vs-surface-hover, #2a3b53); color: var(--vs-text-primary, #f0f4fc); }
 .timeline-context-menu-item:disabled { opacity: .42; cursor: default; }
-.timeline-context-menu-item > svg { flex-shrink: 0; color: var(--vs-warning, #f4cf88); }
-.timeline-context-menu-item.danger > svg { color: var(--vs-danger, #ffb4be); }
+.timeline-context-menu-item > svg { flex-shrink: 0; color: var(--vs-text-muted, #a9b8cd); }
+.timeline-context-menu-item.range-action > svg { color: var(--vs-accent, #a9c7ff); }
+.timeline-context-menu-item.block-action > svg { color: var(--vs-warning, #f4cf88); }
+.timeline-context-menu-item.align-action > svg { color: var(--vs-success, #8be3c3); }
 .timeline-context-menu-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-context-menu-item kbd { margin-left: auto; flex-shrink: 0; color: var(--vs-text-muted, #a9b8cd); font-size: 10px; white-space: nowrap; }
 .timeline-context-menu-divider { height: 1px; margin: 3px 4px; background: var(--vs-border, #2c3d56); }

@@ -145,7 +145,7 @@ async function locate(report: Report, period: TimeRange, cuId?: string, trackId?
   }
   if (trackId === undefined) return
   const sourceId = report.source.source.metadata.id
-  if (owner.supportsCu) owner.timelineFocus = { sourceId, trackId }
+  if (owner.computeModelId === 'megakernel') owner.timelineFocus = { sourceId, trackId }
   else owner.focusEventTrack({ sourceId, trackId, depth: 0 })
 }
 function jump(report: Report, row: Ranking) {
