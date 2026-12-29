@@ -120,6 +120,10 @@ const sourceSpans = computed(() => {
   return sourceRows
 })
 const layout = computed(() => new TimelineLayout(store.rows, !store.supportsCu))
+const cardHeaders = computed(() => store.computeModelId === 'monokernel'
+  ? store.rows.flatMap((row, index) => row.kind === 'device' ? [index] : [])
+  : [])
+let pinnedHeader: { index: number; bottom: number } | undefined
 let width = 900
 let height = 280
 let observer: ResizeObserver | null = null
@@ -142,11 +146,15 @@ const verticalMotion = new ScrollMotion(
 const labelWidths = new Map<string, number>()
 function stopMotion(): void { store.stopPan(); verticalMotion.cancel() }
 function closeContextMenu(): void { contextMenu.value = null }
+function rowAt(y: number): TimelineRow | undefined {
+  const position = y - ruler + scrollTop.value
+  if (y < ruler || position >= layout.value.totalHeight) return
+  if (pinnedHeader && y < pinnedHeader.bottom) return store.rows[pinnedHeader.index]
+  return store.rows[layout.value.indexAt(position)]
+}
 function openContextMenu(x: number, y: number): void {
   if (x < gutter || x >= width - 13 || y < ruler || y >= height) return
-  const position = y - ruler + scrollTop.value
-  if (position >= layout.value.totalHeight) return
-  const row = store.rows[layout.value.indexAt(position)]
+  const row = rowAt(y)
   if (!row) return
   const hit = hitAt(x, y)
   const target = hit?.event
@@ -483,18 +491,19 @@ function draw(): void {
     const block = 'count' in span.item ? span.item.event! : span.item
     return ranges.some(range => block.start >= range.start && block.end <= range.end) ? span.paint : fadedPaint
   }
-  for (const [offset, row] of visible.entries()) {
-    const index = firstRow + offset
+  const drawRow = (row: TimelineRow, index: number, top: number): void => {
     const rowHeight = layout.value.height(index)
     const compact = rowHeight < 29
     const inset = compact ? 0 : 5
-    const top = ruler + layout.value.top(index) - scrollTop.value
     const centerY = top + rowHeight / 2
-    if (top < ruler - rowHeight || top > height) continue
+    if (top < ruler - rowHeight || top > height) return
     canvas.save(); canvas.beginPath(); canvas.rect(0, ruler, width, height - ruler); canvas.clip()
     const selected = row.cuId ? row.cuId === selectedCu : !!selectedEvent && selectedEvent.sourceId === row.sourceId && row.trackIds.includes(selectedEvent.trackId) && (row.eventDepth === undefined || row.eventDepth === selectedEvent.depth)
     const isHeader = row.kind === 'device' || row.kind === 'source'
-    if (isHeader) { canvas.fillStyle = themeColor('surface-raised', '#19212e'); canvas.fillRect(0, top, width, rowHeight) }
+    if (row.kind === 'device' && store.computeModelId === 'monokernel') {
+      canvas.fillStyle = themeColor('surface-selected', '#293b55')
+      canvas.fillRect(0, top, width, rowHeight)
+    } else if (isHeader) { canvas.fillStyle = themeColor('surface-raised', '#19212e'); canvas.fillRect(0, top, width, rowHeight) }
     else if (selected) { canvas.fillStyle = themeColor('selection-fill', '#8cafff0d'); canvas.fillRect(0, top, width, rowHeight) }
     canvas.strokeStyle = themeColor('canvas-grid', '#202735'); canvas.beginPath(); canvas.moveTo(0, top + rowHeight - 0.5); canvas.lineTo(width, top + rowHeight - 0.5); canvas.stroke()
     canvas.fillStyle = selected ? themeColor('accent', '#c0d2ff') : isHeader ? themeColor('canvas-label', '#b5c1d3') : themeColor('canvas-label', '#9caac0')
@@ -556,6 +565,24 @@ function draw(): void {
       canvas.restore()
     }
     canvas.restore()
+  }
+  // 下一张卡进入标题区域时，沿标尺上沿推走当前标题。
+  const headers = cardHeaders.value
+  const current = headers.findLastIndex(index => layout.value.top(index) < scrollTop.value)
+  pinnedHeader = undefined
+  if (current >= 0) {
+    const index = headers[current]!
+    const next = headers[current + 1] ?? store.rows.length
+    const bottom = ruler + Math.min(layout.value.height(index), layout.value.top(next) - scrollTop.value)
+    pinnedHeader = { index, bottom }
+  }
+  for (const [offset, row] of visible.entries()) {
+    const index = firstRow + offset
+    if (index !== pinnedHeader?.index) drawRow(row, index, ruler + layout.value.top(index) - scrollTop.value)
+  }
+  if (pinnedHeader) {
+    const { index, bottom } = pinnedHeader
+    drawRow(store.rows[index]!, index, bottom - layout.value.height(index))
   }
   for (const [sourceId, span] of sourceSpans.value) {
     const top = Math.max(ruler, ruler + layout.value.top(span.first) - scrollTop.value)
@@ -705,6 +732,7 @@ function drawOverview(): void {
 
 function hitAt(x: number, y: number) {
   if (x < gutter || x >= width - 13 || y < ruler || y >= height) return
+  if (pinnedHeader && y < pinnedHeader.bottom) return
   return hits.findLast(hit => x >= hit.left && x < hit.right && y >= hit.top && y < hit.bottom)
 }
 type HoverPage = Awaited<ReturnType<typeof readHoverEvents>>
@@ -775,8 +803,7 @@ function pointerDown(event: PointerEvent): void {
   rememberPointer(point.x)
   const pan = event.button === 1 || event.button === 2 || store.spaceHeld
   if (point.x < gutter && !pan) {
-    if (point.y < ruler || point.y - ruler + scrollTop.value >= layout.value.totalHeight) return
-    const row = store.rows[layout.value.indexAt(point.y - ruler + scrollTop.value)]
+    const row = rowAt(point.y)
     if (row?.kind === 'group') { store.toggleGroup(row.id); if (row.cuId) store.selectCu(row.cuId, true) }
     else if (row?.hasChildren) store.toggleTrack(row.id)
     return
@@ -929,7 +956,8 @@ watch(() => store.selectedCuId, id => {
   const index = store.rows.findIndex(row => row.cuId === id)
   if (index < 0) return
   const top = layout.value.top(index)
-  if (top < scrollTop.value || top > scrollTop.value + height - ruler - layout.value.height(index)) scroller.value.scrollTop = top
+  const headerHeight = store.computeModelId === 'monokernel' ? layout.value.height(index) : 0
+  if (top < scrollTop.value + headerHeight || top > scrollTop.value + height - ruler - layout.value.height(index)) scroller.value.scrollTop = top - headerHeight
 })
 onMounted(() => {
   window.addEventListener('pointerdown', outsidePointerDown, true)
