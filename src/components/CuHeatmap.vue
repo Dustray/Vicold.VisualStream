@@ -5,9 +5,8 @@ import type { CuResource, TimeRange } from '../core/types'
 import { heatColumns, type Lane } from '../engine/trace-analysis'
 
 const props = defineProps<{ lanes: Lane[]; cus: CuResource[]; range: TimeRange; bubbles: boolean }>()
-const emit = defineEmits<{ locate: [id: string, range: TimeRange] }>()
+const emit = defineEmits<{ locate: [id: string, range: TimeRange]; hover: [text: string] }>()
 const canvas = ref<HTMLCanvasElement>()
-const hover = ref('')
 const span = computed(() => props.range.end - props.range.start)
 watchPostEffect(() => {
   const ctx = canvas.value?.getContext('2d')
@@ -23,7 +22,7 @@ watchPostEffect(() => {
     }
   })
   ctx.putImageData(pixels, 0, 0)
-  hover.value = ''
+  emit('hover', '')
 })
 function point(event: MouseEvent) {
   const box = canvas.value!.getBoundingClientRect()
@@ -35,23 +34,21 @@ function point(event: MouseEvent) {
   const start = props.range.start + span.value * BigInt(col) / columns
   const end = props.range.start + (span.value * BigInt(col + 1) + columns - 1n) / columns
   const ratio = (props.bubbles ? lane.bubbles : lane.activity)[col]!
-  hover.value = 'CU ' + props.cus[index]!.index + ' · ' + formatTime(start) + ' – ' + formatTime(end) + ' · ' + (100 * ratio).toFixed(2) + '%'
+  emit('hover', 'CU ' + props.cus[index]!.index + ' · ' + formatTime(start) + ' – ' + formatTime(end) + ' · ' + (100 * ratio).toFixed(2) + '%')
   if (event.type === 'click') emit('locate', lane.id, { start, end })
 }
 </script>
 
 <template>
-  <div class="axis"><span>{{ formatTime(range.start) }}</span><span>{{ hover }}</span><span>{{ formatTime(range.end) }}</span></div>
   <div class="map">
     <div class="ticks"><span v-for="i in Math.ceil(lanes.length / 8)" :key="i">CU {{ cus[(i - 1) * 8]!.index }}</span></div>
-    <canvas ref="canvas" :width="heatColumns" :height="lanes.length" :style="{ height: lanes.length * 6 + 'px' }" :aria-label="bubbles ? '空泡占比热力图' : '活动占比热力图'" @mousemove="point" @mouseleave="hover = ''" @click="point" />
+    <canvas ref="canvas" :width="heatColumns" :height="lanes.length" :style="{ height: lanes.length * 3 + 'px' }" :aria-label="bubbles ? '空泡占比热力图' : '活动占比热力图'" @mousemove="point" @mouseleave="emit('hover', '')" @click="point" />
   </div>
 </template>
 
 <style scoped>
-.map { display: flex; overflow: hidden; }
+.map { display: flex; overflow: hidden; margin-top: 4px; }
 .ticks { width: 50px; flex: none; position: relative; height: 0; }
-.ticks span { display: block; height: 48px; font-size: 10px; }
+.ticks span { display: block; height: 24px; font-size: 10px; }
 canvas { min-width: 0; flex: 1; image-rendering: pixelated; cursor: crosshair; background: #101d2f; }
-.axis { margin: 8px 0 4px 50px; display: flex; justify-content: space-between; font-size: 11px; font-variant-numeric: tabular-nums; }
 </style>

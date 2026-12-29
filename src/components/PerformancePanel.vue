@@ -15,6 +15,7 @@ const tab = ref<'operators' | 'gaps' | 'load' | 'heat' | 'compare'>('operators')
 const scope = ref<'full' | 'selection' | 'viewport'>(store.selection ? 'selection' : 'full')
 const mergeNumbers = ref(false)
 const bubbles = ref(false)
+const heatHover = ref('')
 const match = ref('')
 const limit = ref(80)
 const primaryId = ref('')
@@ -196,9 +197,12 @@ function jump(report: Report, row: Ranking) {
     </template>
     <template v-else-if="tab === 'heat'">
       <p title="每行一个 CU，颜色越亮占比越高。">{{ bubbles ? '橙色表示相邻任务之间的空泡。' : '青色表示任务活动。' }}</p>
+      <div v-if="devices.length" class="axis">
+        <span>{{ formatTime(primary.range.start) }}</span><span>{{ heatHover }}</span><span>{{ formatTime(primary.range.end) }}</span>
+      </div>
       <div v-for="d in devices" :key="d.device.id" class="heat" :style="{ borderLeftColor: store.sourceColor(d.report.source.source.metadata.id) }">
         <strong>{{ d.device.label }} · {{ d.report.source.source.metadata.filename }}</strong>
-        <CuHeatmap :lanes="d.rows" :cus="d.device.cus" :range="d.report.range" :bubbles="bubbles" @locate="(id, period) => locate(d.report, period, id)" />
+        <CuHeatmap :lanes="d.rows" :cus="d.device.cus" :range="d.report.range" :bubbles="bubbles" @hover="heatHover = $event" @locate="(id, period) => locate(d.report, period, id)" />
       </div>
     </template>
     <template v-else-if="tab === 'compare'">
@@ -270,6 +274,7 @@ meter { width: 72px; vertical-align: middle; }
 .pair strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pair svg { width: 100%; height: 42px; background: var(--vs-surface-hover, #172840); }
 .heat { margin: 14px 0; border-left: 3px solid transparent; padding-left: 10px; }
+.axis { position: sticky; top: -10px; z-index: 1; display: flex; justify-content: space-between; padding: 6px 0 6px 63px; font-size: 11px; background: var(--vs-surface-panel, #101928); }
 .pair > div { border-left: 3px solid transparent; padding-left: 10px; }
 .increase { color: #dc8042; }
 .decrease { color: #21ae91; }
