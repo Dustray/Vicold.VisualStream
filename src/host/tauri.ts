@@ -2,6 +2,8 @@ import { open, save } from '@tauri-apps/plugin-dialog'
 import { readFile, stat, writeTextFile } from '@tauri-apps/plugin-fs'
 import { open as openShell } from '@tauri-apps/plugin-shell'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { projectFileLimit, projectFileLimitMessage, traceFileLimit, traceFileLimitMessage } from '../core/files'
 import type { WorkspaceHost } from './types'
 
@@ -17,6 +19,34 @@ async function readPickedFile(path: string, limit: number, limitMessage: string)
 
 export const desktopHost: WorkspaceHost = {
   kind: 'desktop',
+  windows: navigator.userAgent.includes('Windows') ? {
+    instancePolicy: () => invoke('instance_policy'),
+    setInstancePolicy: allow => invoke('set_instance_policy', { allow }),
+    configureAssociations: () => invoke('configure_associations'),
+    async onTraceFiles(importFile, reportError) {
+      let reading = false
+      async function drain(): Promise<void> {
+        if (reading) return
+        reading = true
+        try {
+          while (true) {
+            const paths = await invoke<string[]>('take_trace_files')
+            if (!paths.length) return
+            for (const path of paths) {
+              try {
+                const file = await readPickedFile(path, traceFileLimit, traceFileLimitMessage)
+                await importFile(file)
+              } catch (error) { reportError(error) }
+            }
+          }
+        } catch (error) { reportError(error) }
+        finally { reading = false }
+      }
+      const unlisten = await listen('trace-files-pending', drain)
+      void drain()
+      return unlisten
+    },
+  } : undefined,
   window: {
     minimize: () => getCurrentWindow().minimize(),
     toggleMaximize: () => getCurrentWindow().toggleMaximize(),
@@ -25,7 +55,7 @@ export const desktopHost: WorkspaceHost = {
     onResized: listener => getCurrentWindow().onResized(listener),
   },
   async openTraceFiles() {
-    const paths = await open({ title: '导入推理记录', multiple: true, directory: false, filters: [{ name: 'Perfetto trace', extensions: ['perfetto-trace', 'pftrace', 'trace', 'pb', 'json', 'gz'] }] })
+    const paths = await open({ title: '导入推理记录', multiple: true, directory: false, filters: [{ name: 'Perfetto trace', extensions: ['perfetto-trace', 'pftrace', 'trace', 'pb', 'json', 'tar', 'gz'] }] })
     if (!paths) return null
     const files: File[] = []
     for (const path of paths) files.push(await readPickedFile(path, traceFileLimit, traceFileLimitMessage))

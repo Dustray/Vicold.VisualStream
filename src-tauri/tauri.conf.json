@@ -37,6 +37,7 @@
     "externalBin": ["binaries/trace_processor_shell"],
     "windows": {
       "nsis": {
+        "installerHooks": "installer.nsh",
         "displayLanguageSelector": true,
         "languages": ["SimpChinese", "English"]
       }

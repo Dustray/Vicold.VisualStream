@@ -35,6 +35,7 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-vue-next": "1.0.0",
+    "modern-tar": "0.8.7",
     "pinia": "4.1.0",
     "protobufjs": "8.8.1",
     "reka-ui": "2.11.0",

@@ -15,6 +15,8 @@ use tauri_plugin_shell::ShellExt;
 
 mod window_state;
 #[cfg(windows)]
+mod desktop;
+#[cfg(windows)]
 mod snap_layout;
 #[cfg(windows)]
 mod startup_splash;
@@ -125,7 +127,29 @@ pub fn cleanup(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    #[cfg(windows)]
+    if let Some(result) = match std::env::args().nth(1).as_deref() {
+        Some("--register-associations") => Some(desktop::register_associations()),
+        Some("--unregister-associations") => Some(desktop::unregister_associations()),
+        _ => None,
+    } {
+        if let Err(error) = result {
+            eprintln!("文件关联操作失败：{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = {
+        let builder = builder.manage(desktop::PendingFiles::default());
+        if desktop::allow_multiple().expect("无法读取客户端启动策略") {
+            builder
+        } else {
+            builder.plugin(tauri_plugin_single_instance::init(desktop::forward))
+        }
+    };
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
@@ -138,6 +162,7 @@ pub fn run() {
             }
             #[cfg(windows)]
             {
+                desktop::enqueue(app.handle(), std::env::args(), &std::env::current_dir()?);
                 let splash = match startup_splash::show() {
                     Ok(hwnd) => Some(hwnd),
                     Err(error) => {
@@ -159,6 +184,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_ready,
             startup_complete,
+            #[cfg(windows)]
+            desktop::instance_policy,
+            #[cfg(windows)]
+            desktop::set_instance_policy,
+            #[cfg(windows)]
+            desktop::take_trace_files,
+            #[cfg(windows)]
+            desktop::configure_associations,
             native_engine_start,
             native_engine_stop
         ])

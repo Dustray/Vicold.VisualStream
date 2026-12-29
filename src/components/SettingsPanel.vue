@@ -23,6 +23,29 @@ const desktop = ref<boolean | null>(null)
 isDesktopHost().then(value => { desktop.value = value })
 // 探测完成（true）才显示引擎区块；浏览器版（false）与探测中（null）都不显示。
 const nativeAvailable = computed(() => desktop.value === true)
+const windows = host.windows
+const allowMultiple = ref<boolean>()
+const savingPolicy = ref(false)
+if (windows) {
+  windows.instancePolicy().then(value => { allowMultiple.value = value })
+    .catch(error => store.notify(`无法读取启动策略：${error}`, 'error'))
+}
+async function changeInstancePolicy(event: Event): Promise<void> {
+  if (!windows) return
+  const input = event.target as HTMLInputElement
+  savingPolicy.value = true
+  try {
+    await windows.setInstancePolicy(input.checked)
+    allowMultiple.value = input.checked
+  } catch (error) {
+    input.checked = allowMultiple.value === true
+    store.notify(`无法保存启动策略：${error}`, 'error')
+  } finally { savingPolicy.value = false }
+}
+async function configureAssociations(): Promise<void> {
+  try { await windows?.configureAssociations() }
+  catch (error) { store.notify(`无法设置文件关联：${error}`, 'error') }
+}
 function onEngineChange(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
   if (value === 'auto' || value === 'wasm' || value === 'native') setEnginePreference(value)
@@ -58,6 +81,17 @@ function offsetChanged(sourceId: string, event: Event): void {
         <div><h3>主题</h3></div>
         <ThemeSelect />
       </div>
+      <template v-if="windows">
+        <div class="settings-appearance-row">
+          <div><h3>允许启动多个客户端</h3><p>重启客户端后生效。关闭时，新打开的文件会导入已有窗口。</p></div>
+          <input type="checkbox" aria-label="允许启动多个客户端" :checked="allowMultiple" :disabled="savingPolicy || allowMultiple === undefined" @change="changeInstancePolicy" />
+        </div>
+        <div class="settings-appearance-row">
+          <div><h3>文件关联</h3><p>.pftrace、.pftrace.tar.gz、.pftrace.tar、.json.tar.gz、.json.tar</p></div>
+          <Button variant="secondary" size="sm" @click="configureAssociations">设置关联</Button>
+        </div>
+        <p class="settings-description">在 Windows 默认应用中选择 VisualStream。更改 .tar 或 .gz 的默认应用会影响该扩展名的所有文件。</p>
+      </template>
     </TabsContent>
     <TabsContent value="session" class="settings-tab-content">
       <template v-if="nativeAvailable">
