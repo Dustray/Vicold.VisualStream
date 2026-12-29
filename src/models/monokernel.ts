@@ -78,7 +78,7 @@ export class MonokernelModel implements ComputeModelPlugin {
 
     let cuOrder = 0
     for (const [processId, process] of [...processes.entries()].sort((left, right) => {
-      // 进程轨道 id = -upid-1；按 upid 升序展示，与 trace 中 rank 顺序一致。
+      // 按 upid 升序分配 CU 资源 ID。
       return right[0] - left[0]
     })) {
       const rankMatch = process.name.match(/rank (\d+)/i) ?? source.metadata.filename.match(/(?:^|_)rank(\d+)/i)
@@ -116,6 +116,7 @@ export class MonokernelModel implements ComputeModelPlugin {
       devices.push(device)
     }
     if (!devices.length) throw new Error('文件已解码，但未能构建 Monokernel CU 资源层级。')
+    devices.sort((left, right) => (left.rank ?? Number.MAX_SAFE_INTEGER) - (right.rank ?? Number.MAX_SAFE_INTEGER))
 
     if (!source.metadata.counterCount) diagnostics.push('此文件未采集硬件 counter；显示记录任务活动，不代表硬件利用率。')
     if (source.metadata.incompleteCount) diagnostics.push(`${source.metadata.incompleteCount} 个区间未闭合，显示至记录结束并标记不完整。`)
