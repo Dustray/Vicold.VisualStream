@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlignHorizontalDistributeCenter, Anchor, Bookmark, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Crosshair, Expand, Focus, ListFilter, LoaderCircle, Maximize2, Minimize2, Minus, Pause, Play, Plus, Repeat2, RotateCcw, SkipBack, SkipForward } from 'lucide-vue-next'
+import { AlignHorizontalDistributeCenter, Anchor, Bookmark, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy, Crosshair, Expand, Focus, ListFilter, LoaderCircle, Maximize2, Minimize2, Minus, Pause, Play, Plus, Repeat2, RotateCcw, SkipBack, SkipForward, Sparkles } from 'lucide-vue-next'
 import { duration, formatTime, OVERVIEW_BUCKETS } from '../core/time'
 import { operatorColor as eventColor, operatorOpacity, resolvedTheme, themeColor } from '../core/theme'
 import type { ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
 import { useReplayStore } from '../stores/replay'
+import { copyText } from '../lib/clipboard'
 import PlaybackSpeed from './PlaybackSpeed.vue'
 import { timelineBucketWidth, type TimelineRequest, type TimelineTrackData } from '../engine/timeline-cache'
 import { LatestQuery } from '../engine/latest-query'
@@ -16,7 +17,7 @@ import { TimelineDensityCache } from '../engine/timeline-density'
 import { TimelineLayout } from '../engine/timeline-layout'
 
 const props = defineProps<{ timelineMaximized: boolean }>()
-const emit = defineEmits<{ 'toggle-maximize': [] }>()
+const emit = defineEmits<{ 'toggle-maximize': []; 'analyze-selection': [range: TimeRange] }>()
 const store = useReplayStore()
 function playbackBarDoubleClick(event: MouseEvent): void {
   if (event.target instanceof Element && event.target.matches('.playback-bar, .playback-controls, .playback-options')) emit('toggle-maximize')
@@ -215,6 +216,11 @@ function zoomToSelectionFromMenu(): void {
   store.zoomToRange(store.selection)
   contextMenu.value = null
 }
+function analyzeSelectionFromMenu(): void {
+  if (!store.selection) return
+  contextMenu.value = null
+  emit('analyze-selection', { ...store.selection })
+}
 function zoomToBlockFromMenu(): void {
   const target = contextMenu.value?.target
   if (!target || target.start === undefined || target.end === undefined || target.end <= target.start) return
@@ -235,20 +241,7 @@ async function copyOperatorNameFromMenu(): Promise<void> {
     const event = target.name ? undefined : await resolveBinEvent(target.row, target.bin, menu.time)
     const name = target.name ?? event?.name
     if (!name) return
-    try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(name)
-      else throw new Error('clipboard unavailable')
-    } catch {
-      const area = document.createElement('textarea')
-      area.value = name
-      area.style.position = 'fixed'
-      area.style.opacity = '0'
-      document.body.appendChild(area)
-      area.select()
-      const copied = document.execCommand('copy')
-      area.remove()
-      if (!copied) throw new Error('浏览器拒绝写入剪贴板')
-    }
+    await copyText(name)
     store.notify(`已复制名称：${name}`)
   } catch (error) { store.notify(`复制失败：${error instanceof Error ? error.message : String(error)}`, 'error') }
 }
@@ -1044,6 +1037,7 @@ onBeforeUnmount(() => {
           <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item range-action" @click="createRangeBookmarksFromMenu"><Bookmark :size="14" /><span>在当前选区两侧标记书签</span></button>
           <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item range-action" @click="highlightRangeFromMenu"><Focus :size="14" /><span>高亮选区内区块</span></button>
           <button v-if="contextMenuState.canRange" type="button" role="menuitem" class="timeline-context-menu-item range-action" @click="zoomToSelectionFromMenu"><Expand :size="14" /><span>缩放到选区</span></button>
+          <button type="button" role="menuitem" class="timeline-context-menu-item range-action" @click="analyzeSelectionFromMenu"><Sparkles :size="14" /><span>AI 分析</span></button>
         </template>
         <div v-if="contextMenuState.canSelect" class="timeline-context-menu-section"><span>区块</span></div>
         <button v-if="contextMenuState.canSelect" type="button" role="menuitem" class="timeline-context-menu-item block-action" @click="createSelectionFromMenu"><Focus :size="14" /><span>以当前区块创建选区</span></button>

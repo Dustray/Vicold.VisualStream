@@ -91,25 +91,36 @@ class PerfettoSource implements ParsedTraceSource {
     const tracks = query.groups?.flatMap(group => group.trackIds)
     const filter = this.trackFilter(tracks)
     const full = query.start <= this.metadata.start && query.end >= this.metadata.end
-    const pieces = [`SELECT track_id, name, ts, ${this.endExpression()} AS stop FROM slice
-      WHERE dur != 0${filter}${full ? '' : ' AND ' + this.where(query)}`]
+    const evidence = query.evidence ? ', id, depth, arg_set_id, dur' : ''
+    const operator = query.operator === undefined ? '' : ` AND name = '${query.operator.replaceAll("'", "''")}'`
+    const pieces = [`SELECT track_id, name, ts, ${this.endExpression()} AS stop${evidence} FROM slice
+      WHERE dur != 0${filter}${operator}${full ? '' : ' AND ' + this.where(query)}`]
     // SQLite 的单个 MAX/MIN 聚合同时返回极值所在行的名称和另一端时间。
     // 排除旧版人工标注，避免它们遮住真正的相邻任务。
-    if (tracks && !full) {
+    if (tracks && !full && query.operator === undefined) {
       const tasks = `dur != 0${filter} AND NOT (name GLOB '[Ww][Aa][Ii][Tt][ :_]*' OR name GLOB '[Gg][Aa][Pp][ :_]*')`
-      if (query.start > this.metadata.start) pieces.push(`SELECT track_id, name, ts, MAX(ts + dur) AS stop FROM slice
+      if (query.start > this.metadata.start) pieces.push(`SELECT track_id, name, ts, MAX(ts + dur) AS stop${evidence} FROM slice
         WHERE ts < ${query.start} AND dur > 0 AND ts + dur <= ${query.start} AND ${tasks} GROUP BY track_id`)
-      if (query.end < this.metadata.end) pieces.push(`SELECT track_id, name, MIN(ts) AS ts, ${this.endExpression()} AS stop FROM slice
+      if (query.end < this.metadata.end) pieces.push(`SELECT track_id, name, MIN(ts) AS ts, ${this.endExpression()} AS stop${evidence} FROM slice
         WHERE ts >= ${query.end} AND ${tasks} GROUP BY track_id`)
     }
     await this.engine.query(pieces.join(' UNION ALL ') + ' ORDER BY ts', cells => {
-      analysis.add(Number(cells[0]), String(cells[1] ?? ''), cells[2] as bigint, cells[3] as bigint)
+      const trackId = Number(cells[0])
+      const name = String(cells[1] ?? '')
+      const start = cells[2] as bigint
+      const end = cells[3] as bigint
+      const event = query.evidence ? {
+        trackId, name, start, end, id: Number(cells[4]), depth: Number(cells[5]),
+        argSetId: Number(cells[6]), incomplete: (cells[7] as bigint) < 0n,
+      } : undefined
+      analysis.add(trackId, name, start, end, event)
     })
     return analysis.finish()
   }
   async events(query: EventQuery) {
     const limit = Math.min(250000, Math.max(1, query.limit ?? 50000))
-    const rows = await this.engine.query(`SELECT id, track_id, name, ts, dur, depth, arg_set_id FROM slice WHERE ${this.where(query)} ORDER BY ts, id LIMIT ${limit + 1}`)
+    const markers = query.decodeTracks ? ` AND dur > 0 AND (LOWER(name) LIKE 'decode%' OR (depth = 0${this.trackFilter(query.decodeTracks)}))` : ''
+    const rows = await this.engine.query(`SELECT id, track_id, name, ts, dur, depth, arg_set_id FROM slice WHERE ${this.where(query)}${markers} ORDER BY ts, id LIMIT ${limit + 1}`)
     return { events: rows.slice(0, limit).map(row => this.span(row)), truncated: rows.length > limit }
   }
   async density(query: DensityQuery): Promise<DensityBin[]> {

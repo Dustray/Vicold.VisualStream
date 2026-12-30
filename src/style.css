@@ -19,6 +19,9 @@
 .settings-appearance-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .settings-appearance-row + .settings-appearance-row { margin-top: 20px; }
 .settings-appearance-row > button { flex-shrink: 0; }
+.ai-panel { min-height: 0; overflow: auto; justify-content: safe center; }
+.ai-actions { display: flex; align-items: center; gap: 8px; }
+.ai-actions select { min-width: 0; max-width: 280px; height: 33px; font-size: 12px; }
 .settings-appearance-row h3 { font-size: 13px; font-weight: 500; color: var(--vs-text-primary, #c7d2e3); }
 .settings-appearance-row p { margin-top: 5px; font-size: 12px; color: var(--vs-text-secondary, #9eb1ce); }
 .settings-description { margin-top: 16px; font-size: 12px; line-height: 1.8; color: var(--vs-text-secondary, #9eb1ce); }

@@ -10,6 +10,7 @@ import { enginePreference, isDesktopHost, setEnginePreference } from '../core/en
 import { workspaceHost } from '../host'
 import { useReplayStore } from '../stores/replay'
 
+defineEmits<{ configureAi: [] }>()
 const host = workspaceHost()
 const projectUrl = packageInfo.repository.url.replace(/\.git$/, '')
 const licenseName = 'MIT + NO CLAUDE License (MITNC-1.0)'
@@ -80,6 +81,10 @@ function offsetChanged(sourceId: string, event: Event): void {
       <div class="settings-appearance-row">
         <div><h3>主题</h3></div>
         <ThemeSelect />
+      </div>
+      <div class="settings-appearance-row">
+        <h3>AI 分析</h3>
+        <Button variant="secondary" size="sm" @click="$emit('configureAi')">配置 AI</Button>
       </div>
       <template v-if="windows">
         <div class="settings-appearance-row">

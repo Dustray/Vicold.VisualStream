@@ -13,6 +13,7 @@ use tauri::Manager;
 use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
 
+mod ai;
 mod window_state;
 #[cfg(windows)]
 mod desktop;
@@ -153,6 +154,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
+        .manage(ai::Requests::default())
         .manage(NativeEngineState {
             children: Mutex::new(HashMap::new()),
         })
@@ -184,6 +186,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_ready,
             startup_complete,
+            ai::ai_completion,
+            ai::cancel_ai_completion,
             #[cfg(windows)]
             desktop::instance_policy,
             #[cfg(windows)]

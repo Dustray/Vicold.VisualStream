@@ -8,6 +8,7 @@ import { defaultPlaybackSpeed, playbackSpeeds, stepPlaybackSpeed } from '../core
 import { readHistoryFile } from '../core/file-history'
 import { isDesktopHost, mayUseNativeEngine, startNativeEngine } from '../core/engine-preference'
 import { useFileHistoryStore } from './file-history'
+import type { OptimizationReport } from '../ai/optimization-report'
 import { workspaceHost } from '../host'
 import type { ActivityBin, Bookmark, ComputeModelId, DeviceStageTrack, ImportProgress, NameExcludes, ProjectSnapshot, RangeStatistics, RawTrack, ReplayDataSource, ReplayDensity, ReplayEvent, TimelineRow, TimeRange } from '../core/types'
 import { IntervalIndex } from '../engine/interval-index'
@@ -46,6 +47,8 @@ function setupReplay() {
     timelineScrollTop: 0,
     upperRatio: null as number | null,
     restoreUpperRatio: null as number | null,
+    aiReport: null as OptimizationReport | null,
+    aiExpanded: undefined as number | undefined,
     utilizationScope: 'full' as 'full' | 'selection',
     utilizationSort: 'cu' as 'cu' | 'descending' | 'ascending',
     inspectorTab: 'details' as 'details' | 'range' | 'search',
@@ -96,7 +99,7 @@ function setupReplay() {
   const selectionStats = shallowRef<RangeStatistics | null>(null)
   const statisticsLoading = ref(false)
   const toast = ref<{ message: string; kind: 'error' | 'info' } | null>(null)
-  const activeView = ref<'resources' | 'tasks' | 'utilization' | 'analysis' | 'metrics'>('tasks')
+  const activeView = ref<'resources' | 'tasks' | 'utilization' | 'analysis' | 'metrics' | 'ai'>('tasks')
   const pendingProject = shallowRef<ProjectSnapshot | null>(null)
   const trackCache = new Map<string, RawTrack[]>()
   const timelineCache = markRaw(new TimelineCache())
@@ -336,6 +339,7 @@ function setupReplay() {
     timelineFocus.value = null
     eventArgs.value = {}
     selection.value = null
+    ui.aiReport = null
     ui.utilizationScope = 'full'
     bookmarks.value = []
     anchor.value = null
@@ -711,6 +715,7 @@ function setupReplay() {
     const time = currentTime.value
     const model = sources.value.find(source => source.source.metadata.id === id)
     model?.source.close()
+    if (ui.aiReport?.items.some(item => item.operators.some(event => event.sourceId === id))) ui.aiReport = null
     if (anchor.value?.sourceId === id) anchor.value = null
     if (anchorBlock.value?.sourceId === id) anchorBlock.value = null
     sources.value = sources.value.filter(source => source.source.metadata.id !== id)
@@ -773,7 +778,8 @@ function setupReplay() {
     focusEventTrack(event)
     const span = viewport.value.end - viewport.value.start
     const center = event.start + (event.end - event.start) / 2n
-    setViewport({ start: center - span / 2n, end: center + span / 2n })
+    const start = center - span / 2n
+    setViewport({ start, end: start + span })
   }
   function jumpToBookmark(bookmark: Bookmark): void {
     const target = clampTime(bookmark.time, bounds.value)

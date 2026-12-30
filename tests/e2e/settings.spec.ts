@@ -108,7 +108,7 @@ test('about tab shows version, author and project address', async ({ page }) => 
   await expect(dialog.getByRole('tab', { name: '关于', exact: true })).toHaveAttribute('aria-selected', 'true')
   const info = dialog.getByRole('region', { name: '程序信息' })
   await expect(info).toContainText('VisualStream')
-  await expect(info.locator('.about-list')).toContainText('版本1.0.0')
+  await expect(info.locator('.about-list')).toContainText('版本1.1.0')
   await expect(info.locator('.about-list')).toContainText('作者Dustray')
   const link = info.getByRole('link', { name: /github\.com\/Dustray\/VIcold\.VisualStream/ })
   await expect(link).toHaveAttribute('href', 'https://github.com/Dustray/VIcold.VisualStream')

@@ -35,7 +35,7 @@ export interface SourceMetadata extends TimeRange {
   incompleteCount: number
   engineVersion: string
 }
-export interface EventQuery extends TimeRange { trackIds?: number[]; limit?: number }
+export interface EventQuery extends TimeRange { trackIds?: number[]; limit?: number; decodeTracks?: number[] }
 export interface DensityQuery extends EventQuery { buckets: number; byDepth?: boolean; excludes?: NameExcludes; mipmap?: boolean }
 export interface ParsedTraceSource {
   readonly metadata: SourceMetadata

@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import type { ProjectSnapshot } from '../../src/core/types'
 import { selectRankFilter } from './workspace'
 
 async function load(page: Page, duration: number) {
@@ -76,4 +78,102 @@ test('compares operator costs across sessions and locates the other trace', asyn
   await first.getByRole('button').last().click()
   await expect(page.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('.file-entry').first()).toContainText('ops-200')
+})
+
+test('selection context menu starts AI analysis within the selected time range', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('visualstream.ai', JSON.stringify({
+      activeName: '测试模型',
+      connections: [{ name: '测试模型', endpoint: location.origin + '/v1', model: 'mock', apiKey: '' }],
+    }))
+  })
+  const requests: { messages: { role: string; content: string }[] }[] = []
+  await page.route('**/v1/chat/completions', async route => {
+    const request = route.request().postDataJSON() as typeof requests[number]
+    requests.push(request)
+    const results = request.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content))
+    const call = (name: string, args: object) => ({
+      id: 'call_' + requests.length, type: 'function', function: { name, arguments: JSON.stringify(args) },
+    })
+    let toolCall
+    if (!results.length) {
+      toolCall = call('rank_operators', { decode: 1, source: 1 })
+    } else if (results.length === 1) {
+      const result = results[0]
+      toolCall = call('read_events', { decode: 1, source: 1, trackId: result.rows[0].peak.trackId, startNs: result.startNs, endNs: result.endNs })
+    } else {
+      toolCall = call('submit_optimizations', { items: [{
+        refs: results[1].events.map((event: { ref: number }) => event.ref), summary: '优化选区内算子', prompt: '分析算子耗时',
+        evidence: '选区中的算子事件', hypothesis: '检查执行时间', action: '复查输入', verification: '对比同区间耗时',
+      }] })
+    }
+    await route.fulfill({ json: { choices: [{ message: { tool_calls: [toolCall] } }] } })
+  })
+
+  await page.goto('/')
+  await page.getByRole('combobox', { name: '导入计算模式' }).selectOption('default')
+  const traceEvents = [
+    { name: 'decode', ts: 0, dur: 1000 }, { name: 'before', ts: 100, dur: 100 },
+    { name: 'overlap', ts: 300, dur: 300 }, { name: 'inside', ts: 650, dur: 80 }, { name: 'after', ts: 850, dur: 100 },
+  ].map(event => ({ ...event, ph: 'X', pid: 1, tid: 1 }))
+  await page.getByTestId('trace-input').setInputFiles({
+    name: 'decode.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ traceEvents })),
+  })
+  await expect(page.locator('.file-entry')).toHaveCount(1)
+  await expect(page.locator('.import-progress')).toHaveCount(0)
+  await page.getByRole('button', { name: '最大化时间轴面板' }).click()
+  const box = (await page.locator('.timeline-overlay').boundingBox())!
+  const x = (fraction: number) => box.x + 170 + (box.width - 183) * fraction
+  const y = box.y + 60
+  const menu = page.getByRole('menu', { name: /时间轴菜单/ })
+  const action = menu.getByRole('menuitem', { name: 'AI 分析', exact: true })
+
+  await page.mouse.move(x(0.42), y)
+  await page.mouse.down()
+  await page.mouse.move(x(0.77), y, { steps: 4 })
+  await page.mouse.up()
+  await page.mouse.click(x(0.15), y, { button: 'right' })
+  await expect(menu).toBeVisible()
+  await expect(action).toHaveCount(0)
+  await page.mouse.click(x(0.5), y, { button: 'right' })
+  await action.click()
+  await expect(page.getByRole('table', { name: '算子优化建议' })).toContainText('优化选区内算子')
+
+  const results = requests.at(-1)!.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content))
+  const [ranking, events] = results
+  expect(BigInt(ranking.startNs)).toBeGreaterThan(400000n)
+  expect(BigInt(ranking.endNs)).toBeLessThan(800000n)
+  expect(ranking.rows.map((row: { name: string }) => row.name)).toEqual(['overlap', 'inside'])
+  expect(events.events.map((event: { name: string }) => event.name)).toEqual(['overlap', 'inside'])
+  expect(events.events[0].startNs).toBe(ranking.startNs)
+
+  async function snapshot(): Promise<ProjectSnapshot> {
+    const downloading = page.waitForEvent('download')
+    await page.getByRole('button', { name: '保存项目', exact: true }).click()
+    return JSON.parse(await readFile((await (await downloading).path())!, 'utf8')) as ProjectSnapshot
+  }
+  async function zoomIn(): Promise<void> {
+    const visibleRange = page.locator('.timeline-heading-actions').getByText(/可视$/)
+    const previous = await visibleRange.innerText()
+    await page.getByRole('button', { name: '放大时间轴' }).click()
+    await expect(visibleRange).not.toHaveText(previous)
+    await expect(page.locator('.timeline-overlay')).toHaveAttribute('aria-busy', 'false')
+  }
+  const table = page.getByRole('table', { name: '算子优化建议' })
+  await zoomIn()
+  const visible = (await snapshot()).viewport
+  expect(BigInt(visible.start)).toBeLessThan(300000n)
+  expect(BigInt(visible.end)).toBeGreaterThan(600000n)
+  await table.getByRole('button', { name: /^overlap/ }).click()
+  expect(await snapshot()).toMatchObject({ time: '300000', viewport: visible })
+
+  await zoomIn()
+  const beforeJump = (await snapshot()).viewport
+  expect(BigInt(beforeJump.end)).toBeLessThan(650000n)
+  await table.getByRole('button', { name: /^inside/ }).click()
+  await expect(page.locator('.inspector .event-title')).toContainText('inside')
+  const afterJump = await snapshot()
+  expect(afterJump.time).toBe('650000')
+  expect(BigInt(afterJump.viewport.end) - BigInt(afterJump.viewport.start)).toBe(BigInt(beforeJump.end) - BigInt(beforeJump.start))
+  expect(BigInt(afterJump.viewport.end)).toBeGreaterThan(730000n)
 })
