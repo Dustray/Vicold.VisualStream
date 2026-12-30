@@ -31,7 +31,8 @@ const querying = ref(false)
 const dense = ref(true)
 const panning = ref(false)
 const scrollTop = ref(store.ui.timelineScrollTop)
-const tooltip = ref<{ position: { left: string; top?: string; bottom?: string }; label: string; description: string; note?: string } | null>(null)
+const tooltip = ref<{ position: { left: string; top?: string; bottom?: string }; label: string; description?: string; note?: string } | null>(null)
+const overTrackTitles = ref(false)
 const overviewHover = ref<{ left: number; index: number } | null>(null)
 const contextMenu = ref<{ x: number; y: number; time: bigint; sourceId: string; target: { name?: string; start?: bigint; end?: bigint; trackId?: number; eventDepth?: number; row?: TimelineRow; bin?: ReplayDensity } | null } | null>(null)
 const highlightedRanges = ref<TimeRange[]>([])
@@ -332,7 +333,7 @@ function toX(time: bigint): number { return gutter + Number(time - store.viewpor
 function toTime(horizontal: number): bigint { return store.viewport.start + BigInt(Math.round((horizontal - gutter) / plotWidth() * Number(duration(store.viewport)))) }
 function position(event: PointerEvent | WheelEvent): { x: number; y: number } { const bounds = overlay.value!.getBoundingClientRect(); return { x: event.clientX - bounds.left, y: event.clientY - bounds.top } }
 function rememberPointer(horizontal: number): void { store.setZoomPointer(horizontal < gutter || horizontal > width - 13 ? null : (horizontal - gutter) / plotWidth()) }
-function pointerLeave(): void { clearHover(); store.setZoomPointer(null) }
+function pointerLeave(): void { overTrackTitles.value = false; clearHover(); store.setZoomPointer(null) }
 function firstVisibleRow(padding = 0): number { return Math.max(0, layout.value.indexAt(scrollTop.value) - 1 - padding) }
 function visibleRows(before = 0, after = before): TimelineRow[] { return store.rows.slice(firstVisibleRow(before), Math.min(store.rows.length, layout.value.indexAt(scrollTop.value + height - ruler) + 3 + after)) }
 function scheduleBackground(): void { backgroundDirty = true; scheduleOverlay() }
@@ -757,11 +758,17 @@ function showHoverDetail(page: HoverPage, time: bigint, depth?: number): void {
   tip.description = taskTimes(event)
 }
 function showHover(x: number, y: number): void {
+  const trackTitle = x < gutter ? rowAt(y)?.label : undefined
   const hit = hitAt(x, y)
-  if (!hit) { clearHover(); return }
+  if (!trackTitle && !hit) { clearHover(); return }
   hoverQuery.cancel()
   const left = Math.max(0, Math.min(x + 14, width - 310)) + 'px'
   const position = y < height / 2 ? { left, top: y + 12 + 'px' } : { left, bottom: height - y + 12 + 'px' }
+  if (trackTitle) {
+    tooltip.value = { position, label: trackTitle }
+    return
+  }
+  if (!hit) return
   const bin = hit.bin
   const event = hit.event ?? bin?.event
   if (event) {
@@ -813,6 +820,7 @@ function pointerDown(event: PointerEvent): void {
 }
 function pointerMove(event: PointerEvent): void {
   const point = position(event)
+  overTrackTitles.value = point.x < gutter
   rememberPointer(point.x)
   if (gesture) {
     gesture.moved ||= Math.abs(point.x - gesture.x) > 3 || Math.abs(point.y - gesture.y) > 3
@@ -870,6 +878,7 @@ function scroll(): void {
   closeContextMenu()
   const top = scroller.value?.scrollTop ?? 0
   if (top === scrollTop.value) return
+  clearHover()
   scrollingUp = top < scrollTop.value
   scrollTop.value = top
   store.ui.timelineScrollTop = top
@@ -924,7 +933,7 @@ watch(() => store.viewport, (viewport, previous) => {
   closeContextMenu()
   invalidate()
 }, { flush: 'sync' })
-watch(() => [store.rows, store.loading], () => { closeContextMenu(); invalidate() })
+watch(() => [store.rows, store.loading], () => { closeContextMenu(); clearHover(); invalidate() })
 watch(() => store.displayedSources, () => { stopMotion(); queryVersion++; geometryCache.clear(); closeContextMenu(); invalidate() })
 watch(() => [store.currentTime, store.selection, store.bookmarks, store.anchor, store.anchorBlock], scheduleOverlay, { deep: false })
 watch(highlightedRanges, scheduleBackground, { deep: false })
@@ -1028,7 +1037,7 @@ onBeforeUnmount(() => {
           <button class="icon-button" aria-label="全部收起轨道" title="全部收起轨道，汇总显示子轨道事件" :disabled="!store.displayedSources.length" @click="store.setTracksExpanded(false)"><ChevronsDownUp :size="14" /></button>
         </div>
       </div>
-      <canvas ref="overlay" class="timeline-overlay" :class="{ panning }" :aria-busy="store.zooming || store.panningViewport" role="img" aria-label="轨道与任务时间轴。左键拖动框选，右键拖动平移，W 在鼠标处放大，S 在鼠标处缩小，A 向左平移，D 向右平移。点击事件定位到鼠标对应时间。" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp" @pointerleave="pointerLeave" @dblclick="doubleClick" @wheel.prevent="wheel" @contextmenu.prevent />
+      <canvas ref="overlay" class="timeline-overlay" :class="{ panning, 'over-track-titles': overTrackTitles && !panning }" :aria-busy="store.zooming || store.panningViewport" role="img" aria-label="轨道与任务时间轴。左键拖动框选，右键拖动平移，W 在鼠标处放大，S 在鼠标处缩小，A 向左平移，D 向右平移。点击事件定位到鼠标对应时间。" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp" @pointerleave="pointerLeave" @dblclick="doubleClick" @wheel.prevent="wheel" @contextmenu.prevent />
       <div ref="scroller" class="timeline-vertical-scroller" @scroll="scroll" @wheel.prevent="wheel" @pointerdown="stopMotion"><div :style="{ height: `${layout.totalHeight}px` }" /></div>
       <div v-if="contextMenu && contextMenuState" ref="menuElement" class="timeline-context-menu" role="menu" :aria-label="`${contextMenuState.filename} 时间轴菜单`" :style="contextMenuStyle" @contextmenu.prevent @pointerdown.stop>
         <div class="timeline-context-menu-caption"><strong :title="contextMenuState.filename" :style="{ borderLeftColor: contextMenuState.color }">{{ contextMenuState.filename }}</strong><span>{{ formatTime(contextMenu.time, 2) }}</span></div>
@@ -1057,7 +1066,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="querying" class="timeline-query-loading"><LoaderCircle :size="12" class="spin" />更新窗口</div>
       <div v-if="tooltip && !gesture" class="canvas-tooltip timeline-tooltip" :style="tooltip.position">
-        <strong>{{ tooltip.label }}</strong><span>{{ tooltip.description }}</span><small v-if="tooltip.note">{{ tooltip.note }}</small>
+        <strong>{{ tooltip.label }}</strong><span v-if="tooltip.description">{{ tooltip.description }}</span><small v-if="tooltip.note">{{ tooltip.note }}</small>
       </div>
       <div v-if="!store.displayedSources.length && !store.loading" class="timeline-empty"><Focus :size="27" /><span>{{ store.sources.length ? '在左侧勾选要显示的文件' : '导入 trace，开始探索推理过程' }}</span></div>
     </div>

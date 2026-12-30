@@ -29,6 +29,12 @@ const sourceColorPalette = ['#f06a3a', '#8a6cff', '#e0b23a', '#35b57d', '#f04f86
 const fallbackSourceColor = '#6b7a91'
 
 const isHipStream = (stage: DeviceStageTrack) => /^HIP stream\b/i.test(stage.name)
+function stageOrder({ name }: DeviceStageTrack): number {
+  const label = name.trim()
+  const launch = /^K(\d+)[\s_-]+launch(?:es)?\b/i.exec(label)
+  if (launch) return Number(launch[1]) + 1
+  return /^(?:K\d+[\s_-]+)?grid(?:[\s_-]|$)/i.test(label) ? Number.MAX_SAFE_INTEGER : 0
+}
 
 function setupReplay() {
   const sources = shallowRef<ReplayDataSource[]>([])
@@ -289,7 +295,9 @@ function setupReplay() {
             for (let depth = 1; depth <= maxDepth; depth++) result.push({ id: `${rowId}/depth/${depth}`, kind: 'track', label: `深度 ${depth}`, subtitle: `#${stage.id}`, sourceId: source.source.metadata.id, trackIds: [stage.id], treeDepth: treeDepth + 1, eventDepth: depth })
           }
         }
-        for (const stage of stages) if (!isHipStream(stage)) appendStage(stage, 0)
+        const orderedStages = stages.filter(stage => !isHipStream(stage))
+          .sort((left, right) => stageOrder(left) - stageOrder(right))
+        for (const stage of orderedStages) appendStage(stage, 0)
         if (streams.length) {
           result.push({ id: streamId, kind: 'track', label: 'HIP stream', subtitle: String(streams.length), sourceId: source.source.metadata.id, trackIds: [], treeDepth: 0, hasChildren: true, collapsed: streamsCollapsed })
           if (!streamsCollapsed) for (const stream of streams) appendStage(stream, 1)

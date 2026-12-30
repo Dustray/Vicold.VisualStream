@@ -38,6 +38,7 @@
 .about-list a { display: inline-flex; align-items: center; gap: 5px; color: var(--vs-accent, #9abaff); text-decoration: none; }
 .about-list a:hover { text-decoration: underline; }
 .timeline-overlay.panning { cursor: grabbing; }
+.timeline-overlay.over-track-titles { cursor: default; }
 .timeline-track-heading { position: absolute; inset: 0 auto auto 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; width: 170px; height: 31px; padding: 0 10px 0 15px; color: var(--vs-canvas-muted, #77869e); font-size: 12px; }
 .timeline-track-heading > div { display: flex; gap: 2px; }
 .timeline-track-heading .icon-button { width: 24px; height: 24px; }

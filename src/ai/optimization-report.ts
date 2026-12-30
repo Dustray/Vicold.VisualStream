@@ -22,6 +22,7 @@ export const submitReport = {
       properties: {
         items: { type: 'array', items: { type: 'object', properties: fields, required: Object.keys(fields), additionalProperties: false } },
         reason: { ...text, description: '仅当 items 为空时填写，说明证据不足的原因' },
+        analysisSummary: { ...text, description: '供用户阅读的 Markdown 分析说明，列出检查过的范围、关键证据及结论依据' },
       },
     },
   },
@@ -34,9 +35,10 @@ function requiredText(value: unknown, field: string): string {
 
 export function normalizeReport(value: unknown, events: ReadonlyMap<number, ReplayEvent & { decode: number }>) {
   if (!value || typeof value !== 'object' || !('items' in value) || !Array.isArray(value.items) ||
-      Object.keys(value).some(key => key !== 'items' && key !== 'reason')) throw new Error('请提交 items 数组')
+      Object.keys(value).some(key => key !== 'items' && key !== 'reason' && key !== 'analysisSummary')) throw new Error('请提交 items 数组')
+  const analysisSummary = 'analysisSummary' in value ? requiredText(value.analysisSummary, 'analysisSummary') : ''
   if (!value.items.length) {
-    return { items: [], reason: requiredText('reason' in value ? value.reason : undefined, 'reason') }
+    return { items: [], reason: requiredText('reason' in value ? value.reason : undefined, 'reason'), analysisSummary }
   }
   const items = value.items.map((item: Record<string, unknown>) => {
     if (!item || Object.keys(item).some(key => !Object.hasOwn(fields, key))) throw new Error('优化点包含无效字段')
@@ -61,7 +63,7 @@ export function normalizeReport(value: unknown, events: ReadonlyMap<number, Repl
       verification: requiredText(item.verification, 'verification'),
     }
   })
-  return { items, reason: '' }
+  return { items, reason: '', analysisSummary }
 }
 
 export type OptimizationReport = ReturnType<typeof normalizeReport>

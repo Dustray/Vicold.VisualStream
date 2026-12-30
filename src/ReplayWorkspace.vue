@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { FocusScope } from 'reka-ui'
-import { Sparkles, Activity, ChartNoAxesColumn, ArrowDownToLine, Bookmark, ChevronsDownUp, ChevronsUpDown, ChevronDown, ChevronRight, FolderOpen, Gauge, Grid2X2, Info, Layers3, LoaderCircle, Plus, Search, Settings2, Upload, Workflow, X } from 'lucide-vue-next'
+import { Sparkles, Activity, ChartNoAxesColumn, ArrowDownToLine, Bookmark, ChevronsDownUp, ChevronsUpDown, ChevronDown, ChevronRight, Copy, FolderOpen, Gauge, Grid2X2, Info, Layers3, LoaderCircle, Plus, Search, Settings2, Upload, Workflow, X } from 'lucide-vue-next'
 import Button from './components/ui/Button.vue'
 import CuGrid from './components/CuGrid.vue'
 import PerformancePanel from './components/PerformancePanel.vue'
@@ -23,6 +23,7 @@ import { useSessionsStore, type ReplaySession } from './stores/sessions'
 import SessionTabs from './components/SessionTabs.vue'
 import { workspaceHost } from './host'
 import { KeyboardNavigation } from './engine/keyboard-navigation'
+import { copyText } from './lib/clipboard'
 
 const props = defineProps<{ session: ReplaySession }>()
 const store = props.session.store
@@ -45,7 +46,10 @@ const projectInput = ref<HTMLInputElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
 const workspace = ref<HTMLDivElement | null>(null)
 const aiPanel = ref<InstanceType<typeof AiPanel> | null>(null)
-const modal = ref<'settings' | 'ai' | null>(null)
+const modalTitles = { settings: '设置', ai: 'AI 配置', 'ai-prompts': '归纳优化点' }
+const modal = ref<keyof typeof modalTitles | null>(null)
+const promptIntro = '分析优化以下优化点'
+const optimizationPrompts = computed(() => store.ui.aiReport?.items.map(item => item.prompt) ?? [])
 const settingsTab = ref<'appearance' | 'session' | 'shortcuts'>('appearance')
 const replayInfoExpanded = toRef(store.ui, 'replayInfoExpanded')
 const bookmarksExpanded = toRef(store.ui, 'bookmarksExpanded')
@@ -95,6 +99,16 @@ function stopKeyboardNavigation(): void {
 function focusIn(event: FocusEvent): void { if (isTextTarget(event)) stopKeyboardNavigation() }
 
 function openSettings(tab: 'appearance' | 'session' | 'shortcuts' = 'appearance'): void { settingsTab.value = tab; modal.value = 'settings' }
+async function copyOptimizationPrompts(): Promise<void> {
+  const prompts = optimizationPrompts.value.map((prompt, index) => `${index + 1}. ${prompt}`)
+  try {
+    await copyText([promptIntro, '', ...prompts].join('\n'))
+    if (modal.value === 'ai-prompts') modal.value = null
+    store.notify('已复制全部优化提示')
+  } catch (error) {
+    store.notify('复制失败：' + String(error), 'error')
+  }
+}
 async function computeModelChanged(event: Event): Promise<void> { const select = event.target as HTMLSelectElement; await store.setComputeModel(select.value as ComputeModelId); select.value = store.computeModelId }
 async function filesSelected(event: Event): Promise<void> { const input = event.target as HTMLInputElement; const files = [...input.files ?? []]; input.value = ''; if (files.length) await store.importFiles(files) }
 async function projectSelected(event: Event): Promise<void> { const input = event.target as HTMLInputElement; const file = input.files?.[0]; input.value = ''; if (file) await sessions.openProject(file, props.session.id) }
@@ -306,7 +320,7 @@ onBeforeUnmount(() => { keyboardNavigation.cancel(); document.removeEventListene
               <div v-else-if="store.activeView === 'tasks'" class="tasks-view"><div class="table-caption"><span>当前位置的记录任务</span><strong>{{ store.activeEvents.length }} 个活动区间</strong></div><table><thead><tr><th>任务名称</th><th>{{ store.supportsCu ? '计算卡' : '来源文件' }}</th><th>{{ store.supportsCu ? 'CU' : '原始轨道' }}</th><th>开始</th><th>持续时间</th></tr></thead><tbody><tr v-for="event in store.activeEvents.slice(0, 100)" :key="`${event.sourceId}-${event.id}`" @click="store.locateEvent(event, true)"><td :style="{ borderLeftColor: store.sourceColor(event.sourceId) }"><span class="event-dot" :style="{ background: eventColor(event.name) }" />{{ event.name }}</td><td>{{ store.supportsCu ? (deviceLabel(event.deviceId) ?? sourceForEvent(event.sourceId)?.device?.label) : sourceForEvent(event.sourceId)?.source.metadata.filename }}</td><td>{{ store.supportsCu ? cuIndex(event.cuId) : `${store.trackLabel(event.sourceId, event.trackId)} · #${event.trackId}` }}</td><td>{{ formatTime(event.start) }}</td><td>{{ formatTime(event.end - event.start) }}</td></tr></tbody></table><p v-if="!store.activeEvents.length" class="muted-description table-empty">当前位置没有记录任务。</p></div>
               <PerformancePanel v-else-if="store.activeView === 'analysis'" />
               <CuUtilization v-else-if="store.supportsCu && store.activeView === 'utilization'" /><div v-else-if="store.activeView === 'metrics'" class="metrics-empty"><div class="empty-symbol"><Gauge :size="30" /></div><h3>当前记录未提供硬件指标</h3><p>{{ store.supportsCu ? 'CU 任务活动' : '区间事件' }}由 trace 区间重放。<br />计算利用率、显存、拷贝与通信带宽需要对应的采集数据。</p></div>
-              <AiPanel v-show="store.activeView === 'ai'" ref="aiPanel" @configure="modal = 'ai'" />
+              <AiPanel v-show="store.activeView === 'ai'" ref="aiPanel" @configure="modal = 'ai'" @summarize="modal = 'ai-prompts'" />
             </section>
             <Inspector />
           </div>
@@ -321,9 +335,43 @@ onBeforeUnmount(() => { keyboardNavigation.cancel(); document.removeEventListene
     <div v-if="store.toast" class="toast" :class="store.toast.kind" :role="store.toast.kind === 'error' ? 'alert' : 'status'"><Activity :size="16" /><span>{{ store.toast.message }}</span><button class="icon-button" aria-label="关闭提示" @click="store.toast = null"><X :size="14" /></button></div>
     <div v-if="dragDepth > 0" class="drop-overlay"><div><Upload :size="38" /><h2>释放以导入 trace</h2><p>{{ store.computeModelLabel === '默认' ? 'Megakernel / Monokernel + Perfetto' : `${store.computeModelLabel} + Perfetto` }} · 支持多个计算卡来源</p></div></div>
 
-    <div v-if="modal" class="modal-backdrop" @pointerdown.self="modal = null"><FocusScope as-child loop trapped><section class="modal settings-modal" role="dialog" aria-modal="true" :aria-label="modal === 'ai' ? 'AI 配置' : '设置'"><header><div><span class="eyebrow">VISUALSTREAM</span><h2>{{ modal === 'ai' ? 'AI 配置' : '设置' }}</h2></div><button class="icon-button" aria-label="关闭对话框" @click="modal = null"><X :size="18" /></button></header><div class="modal-body">
-      <AiSettings v-if="modal === 'ai'" />
-      <SettingsPanel v-else :initial-tab="settingsTab" @configure-ai="modal = 'ai'" />
-    </div></section></FocusScope></div>
+    <div v-if="modal" class="modal-backdrop" @pointerdown.self="modal = null">
+      <FocusScope as-child loop trapped>
+        <section class="modal" :class="modal === 'ai-prompts' ? 'ai-prompts-modal' : 'settings-modal'" role="dialog" aria-modal="true" :aria-label="modalTitles[modal]">
+          <header>
+            <div><span class="eyebrow">VISUALSTREAM</span><h2>{{ modalTitles[modal] }}</h2></div>
+            <button class="icon-button" aria-label="关闭对话框" @click="modal = null"><X :size="18" /></button>
+          </header>
+          <div class="modal-body">
+            <AiSettings v-if="modal === 'ai'" />
+            <template v-else-if="modal === 'ai-prompts'">
+              <div class="optimization-prompts" data-copyable>
+                <p>{{ promptIntro }}</p>
+                <ol><li v-for="(prompt, index) in optimizationPrompts" :key="index">{{ prompt }}</li></ol>
+              </div>
+              <div class="optimization-prompt-actions">
+                <p class="optimization-prompt-note">现阶段的AI/Agent建议一次优化一个目标并进行测试</p>
+                <Button :disabled="!optimizationPrompts.length" @click="copyOptimizationPrompts"><Copy :size="14" />复制</Button>
+              </div>
+            </template>
+            <SettingsPanel v-else :initial-tab="settingsTab" @configure-ai="modal = 'ai'" />
+          </div>
+        </section>
+      </FocusScope>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.modal.ai-prompts-modal { width: min(680px, calc(100vw - 48px)); }
+.ai-prompts-modal > header { flex-shrink: 0; }
+.ai-prompts-modal .modal-body { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: hidden; }
+.optimization-prompts { min-height: 0; overflow: auto; padding: 12px 14px; border: 1px solid var(--vs-border, #2a3548); border-radius: 6px; line-height: 1.7; }
+.optimization-prompts p { font-weight: 500; }
+.optimization-prompts ol { margin-top: 8px; padding-inline-start: 24px; list-style: decimal; }
+.optimization-prompts li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.optimization-prompts li + li { margin-top: 6px; }
+.optimization-prompt-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.optimization-prompt-actions > button { flex-shrink: 0; }
+.optimization-prompt-note { font-size: 12px; color: var(--vs-text-secondary, #9eb1ce); }
+</style>

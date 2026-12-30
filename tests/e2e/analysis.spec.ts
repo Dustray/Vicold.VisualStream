@@ -81,6 +81,7 @@ test('compares operator costs across sessions and locates the other trace', asyn
 })
 
 test('selection context menu starts AI analysis within the selected time range', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.addInitScript(() => {
     localStorage.setItem('visualstream.ai', JSON.stringify({
       activeName: '测试模型',
@@ -102,10 +103,13 @@ test('selection context menu starts AI analysis within the selected time range',
       const result = results[0]
       toolCall = call('read_events', { decode: 1, source: 1, trackId: result.rows[0].peak.trackId, startNs: result.startNs, endNs: result.endNs })
     } else {
-      toolCall = call('submit_optimizations', { items: [{
-        refs: results[1].events.map((event: { ref: number }) => event.ref), summary: '优化选区内算子', prompt: '分析算子耗时',
-        evidence: '选区中的算子事件', hypothesis: '检查执行时间', action: '复查输入', verification: '对比同区间耗时',
-      }] })
+      toolCall = call('submit_optimizations', {
+        analysisSummary: '### 分析依据\n\n- 对比 **选区耗时**\n\n<img src="test.png">',
+        items: results[1].events.map((event: { ref: number }, index: number) => ({
+          refs: [event.ref], summary: '优化选区内算子', prompt: ['分析算子耗时', '复查任务分配'][index],
+          evidence: '选区中的算子事件', hypothesis: '检查执行时间', action: '复查输入', verification: '对比同区间耗时',
+        })),
+      })
     }
     await route.fulfill({ json: { choices: [{ message: { tool_calls: [toolCall] } }] } })
   })
@@ -138,6 +142,25 @@ test('selection context menu starts AI analysis within the selected time range',
   await page.mouse.click(x(0.5), y, { button: 'right' })
   await action.click()
   await expect(page.getByRole('table', { name: '算子优化建议' })).toContainText('优化选区内算子')
+  const original = page.getByRole('region', { name: '分析原文' })
+  await expect(original).toHaveCount(0)
+  await page.getByRole('button', { name: '显示原文', exact: true }).click()
+  await expect(original.getByRole('heading', { name: '分析依据' })).toBeVisible()
+  await expect(original.locator('li strong')).toHaveText('选区耗时')
+  await expect(original.locator('img')).toHaveCount(0)
+  await page.getByRole('button', { name: '隐藏原文', exact: true }).click()
+  await expect(original).toHaveCount(0)
+
+  await page.getByRole('button', { name: '归纳优化点', exact: true }).click()
+  const summary = page.getByRole('dialog', { name: '归纳优化点' })
+  await expect(summary.getByText('分析优化以下优化点', { exact: true })).toBeVisible()
+  await expect(summary.getByRole('listitem')).toHaveText(['分析算子耗时', '复查任务分配'])
+  const copy = summary.getByRole('button', { name: '复制', exact: true })
+  await expect(copy.locator('..').getByText('现阶段的AI/Agent建议一次优化一个目标并进行测试', { exact: true })).toBeVisible()
+  await copy.click()
+  await expect(summary).toHaveCount(0)
+  await expect.poll(async () => (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n'))
+    .toBe('分析优化以下优化点\n\n1. 分析算子耗时\n2. 复查任务分配')
 
   const results = requests.at(-1)!.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content))
   const [ranking, events] = results

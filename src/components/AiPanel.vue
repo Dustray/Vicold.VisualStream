@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, markRaw, onBeforeUnmount, ref, toRef, watch } from 'vue'
 import { ChevronDown, Copy, Crosshair, Sparkles } from 'lucide-vue-next'
+import MarkdownIt from 'markdown-it'
 import { analyzeTrace } from '../ai/analysis'
 import type { ReplayEvent, TimeRange } from '../core/types'
 import { formatTime } from '../core/time'
@@ -9,11 +10,20 @@ import { useAiStore } from '../stores/ai'
 import { useReplayStore } from '../stores/replay'
 import Button from './ui/Button.vue'
 
-defineEmits<{ configure: [] }>()
+defineEmits<{ configure: []; summarize: [] }>()
 const store = useReplayStore()
 const ai = useAiStore()
 const result = computed(() => store.ui.aiReport)
 const expanded = toRef(store.ui, 'aiExpanded')
+const showOriginal = ref(false)
+const markdown = new MarkdownIt({ html: false })
+markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index]!.content)
+markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
+  tokens[index]!.attrSet('target', '_blank')
+  tokens[index]!.attrSet('rel', 'noopener noreferrer')
+  return renderer.renderToken(tokens, index, options)
+}
+const originalHtml = computed(() => showOriginal.value ? markdown.render(result.value?.analysisSummary ?? '') : '')
 const error = ref('')
 const progress = ref('')
 let controller: AbortController | undefined
@@ -52,6 +62,7 @@ async function run(selection = store.selection): Promise<void> {
     if (!signal.aborted) {
       store.ui.aiReport = markRaw(report)
       expanded.value = undefined
+      showOriginal.value = false
     }
   } catch (reason) {
     if (!signal.aborted) error.value = reason instanceof Error ? reason.message : String(reason)
@@ -102,13 +113,23 @@ async function copyPrompt(prompt: string): Promise<void> {
         <option v-for="item in ai.settings.connections" :key="item.name" :value="item.name">{{ item.name }} · {{ item.model }}</option>
       </select>
       <Button variant="secondary" @click="$emit('configure')">管理 AI 配置</Button>
-      <Button v-if="progress" @click="stop">停止分析</Button>
-      <Button v-else :disabled="store.loading || !store.displayedSources.length" @click="run()"><Sparkles :size="14" />{{ result ? '重新分析' : '开始分析' }}</Button>
+      <Button v-if="result" variant="secondary" :aria-expanded="showOriginal" @click="showOriginal = !showOriginal">
+        {{ showOriginal ? '隐藏原文' : '显示原文' }}
+      </Button>
+      <div class="run-actions">
+        <Button v-if="result?.items.length" variant="secondary" aria-haspopup="dialog" @click="$emit('summarize')">归纳优化点</Button>
+        <Button v-if="progress" @click="stop">停止分析</Button>
+        <Button v-else :disabled="store.loading || !store.displayedSources.length" @click="run()"><Sparkles :size="14" />{{ result ? '重新分析' : '开始分析' }}</Button>
+      </div>
     </div>
     <p v-if="progress" role="status">{{ progress }}</p>
     <p v-else-if="error || ai.error" role="alert">{{ error || ai.error }}</p>
     <p v-else-if="!store.displayedSources.length">请先导入并勾选记录。</p>
     <p v-else-if="!result">{{ store.selection ? '当前选区' : '完整记录' }} · 仅分析每次 decode 内部 · {{ store.displayedSources.length }} 个来源</p>
+    <section v-if="showOriginal && result" class="original" aria-label="分析原文" data-copyable>
+      <div v-if="originalHtml" v-html="originalHtml" />
+      <p v-else>模型未提供分析说明。</p>
+    </section>
     <p v-if="result?.reason">{{ result.reason }}</p>
     <table v-else-if="result" aria-label="算子优化建议">
       <thead>
@@ -158,8 +179,21 @@ async function copyPrompt(prompt: string): Promise<void> {
 section.ai-panel { flex: 1; padding: 14px 16px; font-size: 13px; }
 .ai-actions { flex-wrap: wrap; }
 .ai-actions > :last-child { margin-left: auto; }
+.run-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 p { margin-top: 12px; color: var(--vs-text-secondary, #9eb1ce); }
 p[role="alert"] { color: var(--vs-text-primary, #d6e0ef); }
+.original {
+  margin-top: 14px; padding: 12px 16px; max-height: 35vh; overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--vs-border, #2b3b52); border-radius: 8px;
+  background: var(--vs-surface-raised, #1b283b); line-height: 1.7; overflow-wrap: anywhere;
+}
+.original :deep(h1), .original :deep(h2), .original :deep(h3) { margin-block: 0.6em 0.3em; font-size: 14px; font-weight: 600; }
+.original :deep(p), .original :deep(ul), .original :deep(ol), .original :deep(pre) { margin-block: 0.45em; }
+.original :deep(ul), .original :deep(ol) { padding-inline-start: 1.5em; }
+.original :deep(ul) { list-style: disc; }
+.original :deep(ol) { list-style: decimal; }
+.original :deep(pre) { overflow: auto; padding: 8px; background: var(--vs-surface-panel, #101722); border-radius: 4px; }
+.original :deep(a) { color: var(--vs-accent, #9dbbfa); text-decoration: underline; }
 table {
   width: 100%; min-width: 470px; table-layout: fixed; margin-top: 14px;
   border-spacing: 0; border-collapse: separate; font-size: 12px; line-height: 1.65;

@@ -18,13 +18,17 @@ async function project(page: Page): Promise<ProjectSnapshot> {
   return JSON.parse(await readFile(path, 'utf8')) as ProjectSnapshot
 }
 
-test('orders Monokernel stage rows by source thread ID', async ({ page }) => {
+test('orders Monokernel stage rows by scope and shows full track titles', async ({ page }) => {
+  const fullTitle = 'decode steps for the entire recorded iteration'
   await page.addInitScript(() => {
     const positions = new Map<string, number>()
     ;(window as typeof window & { stagePositions: Map<string, number> }).stagePositions = positions
     const fillText = CanvasRenderingContext2D.prototype.fillText
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
-      if (this.canvas.classList.contains('timeline-background') && x < 170 && (text === 'decode steps' || text === 'grid stages')) positions.set(text, y)
+      if (this.canvas.classList.contains('timeline-background') && x < 170) {
+        if (text.startsWith('decode steps')) positions.set('decode steps', y)
+        else if (['K1 launches', 'K2 launches', 'grid stages'].includes(text)) positions.set(text, y)
+      }
       if (maxWidth === undefined) fillText.call(this, text, x, y)
       else fillText.call(this, text, x, y, maxWidth)
     }
@@ -34,9 +38,13 @@ test('orders Monokernel stage rows by source thread ID', async ({ page }) => {
   const traceEvents = [
     { ph: 'M', name: 'process_name', pid: 100, tid: 0, args: { name: 'rank 0 (device stages)' } },
     { ph: 'M', name: 'thread_name', pid: 100, tid: 2, args: { name: 'grid stages' } },
-    { ph: 'X', pid: 100, tid: 2, name: 'grid', ts: 0, dur: 1000 },
-    { ph: 'M', name: 'thread_name', pid: 100, tid: 1, args: { name: 'decode steps' } },
-    { ph: 'X', pid: 100, tid: 1, name: 'decode', ts: 200, dur: 800 },
+    { ph: 'X', pid: 100, tid: 2, name: 'grid', ts: 300, dur: 400 },
+    { ph: 'M', name: 'thread_name', pid: 100, tid: 3, args: { name: fullTitle } },
+    { ph: 'X', pid: 100, tid: 3, name: 'decode', ts: 0, dur: 1000 },
+    { ph: 'M', name: 'thread_name', pid: 100, tid: 4, args: { name: 'K1 launches' } },
+    { ph: 'X', pid: 100, tid: 4, name: 'K1', ts: 100, dur: 800 },
+    { ph: 'M', name: 'thread_name', pid: 100, tid: 1, args: { name: 'K2 launches' } },
+    { ph: 'X', pid: 100, tid: 1, name: 'K2', ts: 250, dur: 500 },
     { ph: 'M', name: 'process_name', pid: 200, tid: 0, args: { name: 'rank 0 per-CU occupancy' } },
     { ph: 'M', name: 'thread_name', pid: 200, tid: 1, args: { name: 'SE0.SH0.CU0' } },
     { ph: 'X', pid: 200, tid: 1, name: 'compute', ts: 0, dur: 1000 },
@@ -45,7 +53,17 @@ test('orders Monokernel stage rows by source thread ID', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => {
     const positions = (window as typeof window & { stagePositions: Map<string, number> }).stagePositions
     return [...positions].sort((left, right) => left[1] - right[1]).map(([name]) => name)
-  })).toEqual(['decode steps', 'grid stages'])
+  })).toEqual(['decode steps', 'K1 launches', 'K2 launches', 'grid stages'])
+
+  const overlay = page.locator('.timeline-overlay')
+  const box = (await overlay.boundingBox())!
+  const titleY = await page.evaluate(() => (window as typeof window & { stagePositions: Map<string, number> }).stagePositions.get('decode steps')!)
+  await page.mouse.move(box.x + 36, box.y + titleY)
+  await expect(overlay).toHaveCSS('cursor', 'default')
+  await expect(page.locator('.timeline-tooltip strong')).toHaveText(fullTitle)
+  await page.mouse.move(box.x + 205, box.y + 15)
+  await expect(overlay).toHaveCSS('cursor', 'crosshair')
+  await expect(page.locator('.timeline-tooltip')).toHaveCount(0)
 })
 
 test('speed slider uses discrete presets and supports keyboard focus', async ({ page }) => {
