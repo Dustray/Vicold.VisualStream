@@ -1,3 +1,4 @@
+use crate::trace_directory::is_trace_file;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -15,13 +16,6 @@ const SETTINGS: &str = r"Software\Vicold\VisualStream";
 const PROG_ID: &str = "VisualStream.Trace";
 const CAPABILITIES: &str = r"Software\Vicold\VisualStream\Capabilities";
 const EXTENSIONS: &[&str] = &[".pftrace", ".tar", ".gz"];
-const SUFFIXES: &[&str] = &[
-    ".pftrace",
-    ".pftrace.tar.gz",
-    ".pftrace.tar",
-    ".json.tar.gz",
-    ".json.tar",
-];
 
 pub fn allow_multiple() -> std::io::Result<bool> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
@@ -164,10 +158,7 @@ pub struct PendingFiles(Mutex<Vec<PathBuf>>);
 fn trace_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
     args.into_iter()
         .skip(1)
-        .filter(|arg| {
-            let name = arg.to_ascii_lowercase();
-            SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
-        })
+        .filter(|arg| is_trace_file(arg))
         .map(|arg| cwd.join(arg))
         .collect()
 }

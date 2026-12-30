@@ -1,8 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { createTarDecoder } from 'modern-tar'
-import { traceFileLimit, traceFileLimitMessage } from '../../core/files'
-
-const archivePattern = /\.(?:pftrace|json)\.tar(?:\.gz)?$/i
+import { traceArchivePattern, traceFileLimit, traceFileLimitMessage } from '../../core/files'
 
 async function* archiveTrace(file: File, stream: ReadableStream<Uint8Array<ArrayBuffer>>) {
   const compressed = file.name.toLowerCase().endsWith('.gz')
@@ -30,7 +28,7 @@ export async function probeTraceFile(file: File): Promise<boolean> {
     const text = new TextDecoder().decode(bytes).trimStart()
     return text.startsWith('{') && /"traceEvents"\s*:\s*\[/.test(text) || text.startsWith('[') && /"ph"\s*:/.test(text)
   }
-  const archive = archivePattern.test(file.name)
+  const archive = traceArchivePattern.test(file.name)
   if (!archive && (prefix[0] !== 31 || prefix[1] !== 139)) return recognizable(prefix)
   const chunks = archive ? archiveTrace(file, file.stream()) : file.stream().pipeThrough(new DecompressionStream('gzip'))
   try {
@@ -50,7 +48,7 @@ export async function streamTraceFile(file: File, append: (bytes: Uint8Array, lo
   const hash = sha256.create()
   const chunkSize = 1024 * 1024
   try {
-    if (archivePattern.test(file.name)) {
+    if (traceArchivePattern.test(file.name)) {
       let loaded = 0
       const stream = file.stream().pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
         transform(bytes, controller) {

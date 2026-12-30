@@ -121,6 +121,15 @@ kbd { font-family: inherit; font-size: 11px; color: var(--vs-text-secondary, #8c
 .sidebar-files > .history-files { max-height: min(200px, 34%); }
 .sidebar-files > .history-files.is-primary { flex: 1; max-height: none; }
 .sidebar-files > .history-files.is-collapsed { flex: 0 0 auto; }
+.sidebar-files:has(+ .trace-directory.configured:not(.is-collapsed)) {
+  min-height: 172px;
+  & > .session-files:not(.is-collapsed) { min-height: 92px; }
+  & > .history-files:not(.is-collapsed) { min-height: 72px; }
+}
+.trace-directory.configured:not(.is-collapsed) + .sidebar-utilities:has(> .sidebar-panel:not(.is-collapsed)) {
+  min-height: 136px;
+  & > .sidebar-panel:not(.is-collapsed) { min-height: 64px; }
+}
 .session-file-content { display: flex; flex: 1; flex-direction: column; overflow: hidden; padding: 0; }
 .sidebar-panel .file-selection-actions { flex-shrink: 0; margin: 0; padding: 6px 8px; gap: 8px; border-bottom: 1px solid var(--vs-border, #293850); }
 .sidebar-panel .file-list { flex: 1; min-height: 0; margin: 0; padding: 4px; overflow: auto; overscroll-behavior: none; }

@@ -13,6 +13,7 @@ import AiSettings from './components/AiSettings.vue'
 import AiPanel from './components/AiPanel.vue'
 import WindowControls from './components/WindowControls.vue'
 import SessionFiles from './components/SessionFiles.vue'
+import TraceDirectoryPanel from './components/TraceDirectoryPanel.vue'
 import ResourceSidebar from './components/ResourceSidebar.vue'
 import type { Bookmark as BookmarkEntry, ComputeModelId, TimeRange } from './core/types'
 import { enginePreference, isDesktopHost } from './core/engine-preference'
@@ -293,6 +294,7 @@ onBeforeUnmount(() => { keyboardNavigation.cancel(); document.removeEventListene
           <div class="import-configuration"><label>计算模式<select :value="store.computeModelId" aria-label="导入计算模式" :disabled="store.loading" @change="computeModelChanged"><option value="default">默认</option><option value="megakernel">Megakernel</option><option value="monokernel">Monokernel</option></select></label><label>文件解析<select v-model="store.sourceParserId" aria-label="导入文件解析器" :disabled="store.loading"><option value="perfetto">Perfetto</option><option value="auto">自动识别</option></select></label></div>
         </div>
         <div class="sidebar-files"><SessionFiles /></div>
+        <TraceDirectoryPanel v-if="host.traceDirectory" />
         <div class="sidebar-utilities">
           <section aria-label="重放信息" class="sidebar-panel" :class="{ 'is-collapsed': !replayInfoExpanded }">
             <button class="sidebar-section-heading sidebar-section-toggle" :aria-expanded="replayInfoExpanded" aria-controls="replay-information" @click="replayInfoExpanded = !replayInfoExpanded"><span><ChevronDown v-if="replayInfoExpanded" :size="12" /><ChevronRight v-else :size="12" />重放信息</span><Activity :size="12" /></button>

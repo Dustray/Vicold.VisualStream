@@ -14,6 +14,7 @@ use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
 
 mod ai;
+mod trace_directory;
 mod window_state;
 #[cfg(windows)]
 mod desktop;
@@ -188,6 +189,9 @@ pub fn run() {
             startup_complete,
             ai::ai_completion,
             ai::cancel_ai_completion,
+            trace_directory::trace_directory,
+            trace_directory::set_trace_directory,
+            trace_directory::list_trace_files,
             #[cfg(windows)]
             desktop::instance_policy,
             #[cfg(windows)]

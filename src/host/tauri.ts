@@ -1,11 +1,11 @@
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { readFile, stat, writeTextFile } from '@tauri-apps/plugin-fs'
+import { readFile, stat, watch, writeTextFile } from '@tauri-apps/plugin-fs'
 import { open as openShell } from '@tauri-apps/plugin-shell'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { projectFileLimit, projectFileLimitMessage, traceFileLimit, traceFileLimitMessage } from '../core/files'
-import type { WorkspaceHost } from './types'
+import type { TraceDirectory, TraceFileInfo, WorkspaceHost } from './types'
 
 async function readPickedFile(path: string, limit: number, limitMessage: string): Promise<File> {
   const metadata = await stat(path)
@@ -17,8 +17,30 @@ async function readPickedFile(path: string, limit: number, limitMessage: string)
   return new File([bytes], filename, { lastModified: metadata.mtime?.getTime() ?? Date.now() })
 }
 
+function traceDirectory(directory: string): TraceDirectory {
+  return {
+    path: directory,
+    list: () => invoke<TraceFileInfo[]>('list_trace_files', { directory }),
+    watch: changed => watch(directory, changed, { recursive: false, delayMs: 300 }),
+    open: path => readPickedFile(path, traceFileLimit, traceFileLimitMessage),
+  }
+}
+
 export const desktopHost: WorkspaceHost = {
   kind: 'desktop',
+  traceDirectory: {
+    async choose() {
+      const directory = await open({ title: '选择监控目录', directory: true, multiple: false, recursive: false })
+      if (!directory) return null
+      await invoke('set_trace_directory', { directory })
+      return traceDirectory(directory)
+    },
+    async restore() {
+      const directory = await invoke<string | null>('trace_directory')
+      return directory ? traceDirectory(directory) : null
+    },
+    clear: () => invoke('set_trace_directory', { directory: null }),
+  },
   windows: navigator.userAgent.includes('Windows') ? {
     instancePolicy: () => invoke('instance_policy'),
     setInstancePolicy: allow => invoke('set_instance_policy', { allow }),
